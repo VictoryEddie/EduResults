@@ -1,8 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
 import bcrypt from "bcryptjs";
 import crypto, { randomBytes } from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   const ip = getIP(req);
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
 
     const adminData = snap.docs[0].data();
     const passwordMatch = await bcrypt.compare(password, adminData.password);
-    
+
     if (!passwordMatch) {
       return NextResponse.json(
         { error: "Demo admin credentials mismatch." },
@@ -77,6 +77,8 @@ export async function POST(req: NextRequest) {
     });
 
     const response = NextResponse.json({ success: true });
+    response.cookies.set("teacher-token", "", { maxAge: 0, path: "/" });
+    response.cookies.set("parent-token", "", { maxAge: 0, path: "/" });
     response.cookies.set("admin-token", secureToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",

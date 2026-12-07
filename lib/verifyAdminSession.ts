@@ -1,6 +1,7 @@
-import { NextRequest } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
 import crypto from "crypto";
+import { NextRequest } from "next/server";
+import { isDemoAdmin } from "./policies";
 
 /**
  * Verifies the admin session token from cookies against Firestore.
@@ -22,13 +23,16 @@ export async function verifyAdminSession(reqOrToken: NextRequest | string) {
     /* Check if expired */
     const now = new Date();
     const expiresAt = new Date(data.expiresAt);
-    if (now > expiresAt) {
+    if (!Number.isFinite(expiresAt.getTime()) || now >= expiresAt) {
       /* Cleanup expired session asynchronously (fire-and-forget) */
       adminDb.collection("adminSessions").doc(hashedToken).delete().catch(() => {});
       return null;
     }
 
-    return data;
+    const isDemo = Boolean(data.isDemo || isDemoAdmin(data.adminEmail));
+    if (isDemo && process.env.ENABLE_DEMO_LOGIN !== "true") return null;
+    if (typeof data.adminEmail !== "string") return null;
+    return { ...data, adminEmail: data.adminEmail, isDemo };
   } catch (error) {
     console.error("Admin verification error:", error);
     return null;

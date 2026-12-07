@@ -1,8 +1,8 @@
 "use client";
-import { createContext, useContext, useEffect, useState } from "react";
+import { waitForAuthTransition } from "@/lib/authTransition";
+import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
-import { auth, db } from "@/lib/firebase";
+import { createContext, useContext, useEffect, useState } from "react";
 
 // Shape of the authenticated user stored in context
 interface AuthUser {
@@ -10,6 +10,7 @@ interface AuthUser {
   email: string | null;
   name: string;
   role: "teacher" | "parent" | null;
+  isDemo?: boolean;
   className?: string; // Only present for teachers
 }
 
@@ -34,7 +35,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Subscribe to Firebase Auth — fires immediately with current state,
     // then again whenever the user logs in or out
+    let generation = 0;
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser: User | null) => {
+      const currentGeneration = ++generation;
 
       // No user logged in — clear state and stop loading
       if (!firebaseUser) {
@@ -43,31 +46,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      setUser(null);
+      setLoading(true);
       try {
+        await waitForAuthTransition();
+        if (currentGeneration !== generation || auth.currentUser?.uid !== firebaseUser.uid) return;
         // Fetch profile from our server-side API instead of client-side Firestore
         // This avoids race conditions and permission-denied errors during propagation
         const res = await fetch("/api/auth/me", {
           credentials: "include", // VERY IMPORTANT: This sends the session cookie to the server!
         });
-        
+
         if (res.ok) {
           const profile = await res.json();
-          setUser(profile);
+          if (currentGeneration === generation) setUser(profile.uid === firebaseUser.uid && auth.currentUser?.uid === firebaseUser.uid ? profile : null);
         } else {
           const errorData = await res.json().catch(() => {});
           console.warn("AuthContext: Server-side profile fetch failed:", res.status, errorData);
-          setUser(null);
+          if (currentGeneration === generation) setUser(null);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("AuthContext Error fetching profile:", err);
-        setUser(null);
+        if (currentGeneration === generation) setUser(null);
       } finally {
-        setLoading(false);
+        if (currentGeneration === generation) setLoading(false);
       }
     });
 
     // Clean up the listener when the component unmounts
-    return () => unsubscribe();
+    return () => { generation++; unsubscribe(); };
   }, []);
 
   return (

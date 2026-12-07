@@ -1,23 +1,23 @@
 "use client";
+import Breadcrumbs from "@/components/Breadcrumbs";
 import Navbar from "@/components/Navbar";
 import { SkeletonTable } from "@/components/Skeleton";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import Breadcrumbs from "@/components/Breadcrumbs";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  type LucideIcon,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
   ClipboardList,
   Clock,
-  ShieldAlert,
-  UserPlus,
-  UserMinus,
-  Key,
-  CheckCircle2,
-  Calendar,
   History,
-  BookOpen,
-  UserCircle2,
+  Key,
+  ShieldAlert,
+  UserMinus,
+  UserPlus
 } from "lucide-react";
+import { useEffect, useState } from "react";
 
 interface AuditEntry {
   id: string;
@@ -53,7 +53,7 @@ interface AuditEntry {
 
 const actionConfig: Record<
   string,
-  { label: string; icon: any; color: string; bg: string }
+  { label: string; icon: LucideIcon; color: string; bg: string }
 > = {
   admin_login: {
     label: "Admin Access",
@@ -214,7 +214,13 @@ export default function AuditLogPage() {
   };
 
   useEffect(() => {
-    fetchLog().finally(() => setLoading(false));
+    let active = true;
+    fetch("/api/admin/audit").then(r => r.json()).then(d => {
+      if (!active) return;
+      setEntries(d.entries ?? []);
+      setNextCursor(d.nextCursor ?? null);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
 
   const loadMore = async () => {
@@ -291,7 +297,7 @@ export default function AuditLogPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
-                    {entries.map((entry, i) => {
+                    {entries.map((entry) => {
                       const config = actionConfig[entry.action] ?? {
                         label: entry.action.replace(/_/g, " "),
                         icon: ClipboardList,
@@ -351,7 +357,7 @@ export default function AuditLogPage() {
                 </tbody>
               </table>
             </div>
-            
+
             {nextCursor && (
               <div className="p-6 border-t border-slate-50 text-center bg-slate-50/50">
                 <button

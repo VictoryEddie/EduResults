@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,8 +18,8 @@ export async function POST(req: NextRequest) {
 
     const keyDoc = await adminDb.collection("accessKeys").doc(key).get();
 
-    if (!keyDoc.exists) {
-      return NextResponse.json({ error: "Access key not found." }, { status: 404 });
+    if (!keyDoc.exists || keyDoc.data()!.used === true) {
+      return NextResponse.json({ error: "Access key is invalid or already used." }, { status: 404 });
     }
 
     return NextResponse.json({ success: true });

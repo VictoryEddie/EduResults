@@ -1,12 +1,12 @@
-import { initializeApp, getApps, getApp } from "firebase/app";
+import { getAnalytics, isSupported } from "firebase/analytics";
+import { getApp, getApps, initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import {
+  clearIndexedDbPersistence,
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
 } from "firebase/firestore";
-import { getAnalytics, isSupported } from "firebase/analytics";
 import { getPerformance } from "firebase/performance";
 
 const firebaseConfig = {
@@ -23,17 +23,15 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
 
-// Use modern persistent cache with multi-tab support
+// Keep authenticated school data in memory so it cannot survive a browser reload or logout.
 const dbInstance = (() => {
   if (typeof window !== "undefined") {
     try {
       return initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        localCache: memoryLocalCache(),
       });
     } catch (e) {
-      console.warn("Firestore initialization with persistence failed, falling back:", e);
+      console.warn("Firestore in-memory initialization failed, falling back:", e);
       return getFirestore(app);
     }
   }
@@ -41,6 +39,14 @@ const dbInstance = (() => {
 })();
 
 export const db = dbInstance;
+
+// Remove data left by older releases that enabled IndexedDB persistence.
+// The root cache guard waits for this before mounting any data-reading UI.
+export const firestoreCacheReady = typeof window === "undefined"
+  ? Promise.resolve()
+  : clearIndexedDbPersistence(db).catch((error: unknown) => {
+      console.warn("Legacy Firestore cache cleanup could not complete:", error);
+    });
 
 // Analytics and Performance only run in the browser (not during SSR)
 if (typeof window !== "undefined") {

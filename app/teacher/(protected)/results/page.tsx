@@ -1,42 +1,42 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import ErrorMessage from "@/components/ErrorMessage";
-import AnimatedButton from "@/components/AnimatedButton";
-import Modal from "@/components/Modal";
-import PageTransition from "@/components/PageTransition";
-import { useToast } from "@/components/Toast";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import DemoLockModal from "@/components/DemoLockModal";
-import { useDemoLock } from "@/hooks/useDemoLock";
+import ErrorMessage from "@/components/ErrorMessage";
+import Modal from "@/components/Modal";
+import Navbar from "@/components/Navbar";
+import PageTransition from "@/components/PageTransition";
 import { SkeletonTable } from "@/components/Skeleton";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence, easeOut } from "framer-motion";
+import { useToast } from "@/components/Toast";
+import { useAuth } from "@/context/AuthContext";
+import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { ACADEMIC_YEARS } from "@/lib/academicYears";
+import { apiMutation } from "@/lib/apiClient";
+import { db } from "@/lib/firebase";
+import { getFirestoreError } from "@/lib/firestoreErrors";
+import { getGrade } from "@/lib/results";
 import {
   collection,
-  getDocs,
   doc,
-  setDoc,
   getDoc,
-  serverTimestamp,
+  getDocs,
+  setDoc
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
-import { useAuth } from "@/context/AuthContext";
-import { getFirestoreError } from "@/lib/firestoreErrors";
-import { ACADEMIC_YEARS } from "@/lib/academicYears";
-import { usePageTitle } from "@/hooks/usePageTitle";
+import { AnimatePresence, easeOut, motion } from "framer-motion";
 import {
-  ClipboardCheck,
-  Calendar,
+  AlertCircle,
   BookOpen,
+  Calendar,
+  ClipboardCheck,
   Copy,
   Plus,
-  X,
-  User,
   Save,
   Send,
-  AlertCircle,
   ShieldCheck,
+  User,
+  X,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 const TERMS = ["First Term", "Second Term", "Third Term"];
 
@@ -57,20 +57,13 @@ interface ScoreRow {
 function getTotal(ca: string, exam: string) {
   return (parseFloat(ca) || 0) + (parseFloat(exam) || 0);
 }
-function getGrade(total: number) {
-  if (total >= 80) return "A";
-  if (total >= 70) return "B";
-  if (total >= 60) return "C";
-  if (total >= 50) return "D";
-  if (total >= 40) return "E";
-  return "F";
-}
+
 
 export default function ResultsPage() {
   usePageTitle("Enter Results");
   const { user } = useAuth();
   const { showToast } = useToast();
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedTerm, setSelectedTerm] = useState("");
   const [selectedYear, setSelectedYear] = useState("");
@@ -78,6 +71,7 @@ export default function ResultsPage() {
   const [subjects, setSubjects] = useState<string[]>([]);
   const [newSubject, setNewSubject] = useState("");
   const [scores, setScores] = useState<ScoreRow[]>([]);
+  const [loadedResultKey, setLoadedResultKey] = useState("");
   const [remark, setRemark] = useState("");
   const [promotionStatus, setPromotionStatus] = useState<
     "Promoted" | "Repeated" | ""
@@ -85,7 +79,7 @@ export default function ResultsPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showDoneModal, setShowDoneModal] = useState(false);
+  const [, setShowDoneModal] = useState(false);
   const [showCopyModal, setShowCopyModal] = useState(false);
   const [availableTerms, setAvailableTerms] = useState<string[]>([]);
   const [copyFromTerm, setCopyFromTerm] = useState("");
@@ -100,6 +94,7 @@ export default function ResultsPage() {
     );
   };
 
+  const selection = useRef("");
   const selectedStudent = students[currentIndex];
   const selectedStudentName = selectedStudent
     ? getStudentName(selectedStudent)
@@ -107,9 +102,12 @@ export default function ResultsPage() {
   const termKey =
     selectedYear && selectedTerm ? `${selectedYear}-${selectedTerm}` : "";
 
+  selection.current = `${selectedStudent?.id}:${termKey}`;
+
   // Fetch students + their result status
   useEffect(() => {
     if (!user || !termKey) return;
+    let active = true;
     const fetchStudents = async () => {
       const snap = await getDocs(
         collection(db, "teachers", user.uid, "students"),
@@ -130,31 +128,40 @@ export default function ResultsPage() {
           };
         }),
       );
+      if (!active) return;
       setStudents(list);
       setCurrentIndex(0);
     };
-    fetchStudents();
+    fetchStudents().catch(err => { if (active) setError(getFirestoreError(err.code)); });
+    return () => { active = false; };
   }, [user, termKey]);
 
   // Fetch subjects for selected term+year
   useEffect(() => {
     if (!user || !termKey) return;
+    let active = true;
     setLoading(true);
     getDoc(doc(db, "teachers", user.uid, "subjects", termKey))
       .then((snap) => {
+        if (!active) return;
         const list: string[] = snap.exists() ? snap.data().list : [];
         setSubjects(list);
         setScores(list.map((s) => ({ subject: s, ca: "", exam: "" })));
       })
-      .catch((err) => setError(getFirestoreError(err.code)))
-      .finally(() => setLoading(false));
+      .catch((err) => { if (active) setError(getFirestoreError(err.code)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [user, termKey]);
 
   // Fetch existing scores when student changes
   useEffect(() => {
     if (!selectedStudent || !termKey || subjects.length === 0) return;
+    let active = true;
+    setLoadedResultKey("");
     getDoc(doc(db, "results", selectedStudent.id, "terms", termKey)).then(
       (snap) => {
+        if (!active) return;
+        setLoadedResultKey(`${selectedStudent.id}:${termKey}`);
         if (snap.exists()) {
           const data = snap.data();
           setRemark(data.remark || "");
@@ -175,7 +182,8 @@ export default function ResultsPage() {
           setScores(subjects.map((s) => ({ subject: s, ca: "", exam: "" })));
         }
       },
-    );
+    ).catch(err => { if (active) setError(getFirestoreError(err.code)); });
+    return () => { active = false; };
   }, [selectedStudent, termKey, subjects]);
 
   // Fetch available terms for copy feature
@@ -243,6 +251,7 @@ export default function ResultsPage() {
   const handleSave = async () => {
     if (!user || !selectedStudent || !termKey) return;
     if (guardDemoAction("Save Assessment Scores")) return;
+    if (loadedResultKey !== `${selectedStudent.id}:${termKey}` || loading) { setError("Please wait for this student’s results to finish loading."); return; }
     setError(null);
     for (const row of scores) {
       if (row.ca === "" || row.exam === "") {
@@ -284,23 +293,13 @@ export default function ResultsPage() {
         };
       });
 
-      await setDoc(doc(db, "results", selectedStudent.id, "terms", termKey), {
-        teacherId: user.uid,
-        parentEmail: selectedStudent.parentEmail, // Store for easier parent access
-        className: user.className, // Store class name at time of saving for historical accuracy
-        term: selectedTerm,
-        year: selectedYear,
-        scores: formattedScores,
-        remark,
-        promotionStatus: selectedTerm === "Third Term" ? promotionStatus : "",
-        published: false,
-        updatedAt: serverTimestamp(),
-      });
+      await apiMutation("/api/teacher/results", "POST", { studentId: selectedStudent.id, term: selectedTerm, year: selectedYear, scores: formattedScores, remark, promotionStatus });
 
+      if (selection.current !== `${selectedStudent.id}:${termKey}`) return;
       // Update student status
       setStudents((prev) =>
-        prev.map((s, i) =>
-          i === currentIndex ? { ...s, hasResult: true } : s,
+        prev.map((s) =>
+          s.id === selectedStudent.id ? { ...s, hasResult: true } : s,
         ),
       );
       showToast(`Results saved for ${selectedStudentName}.`, "success");
@@ -312,7 +311,7 @@ export default function ResultsPage() {
         setShowDoneModal(true);
       }
     } catch (err: unknown) {
-      setError(getFirestoreError((err as { code?: string }).code ?? ""));
+      setError(err instanceof Error ? err.message : "Failed to save results.");
     } finally {
       setSaving(false);
     }
@@ -353,7 +352,7 @@ export default function ResultsPage() {
         // Refresh data to show published state
         const updatedStudents = students.map((s) => ({
           ...s,
-          hasResult: true,
+          hasResult: s.hasResult,
         }));
         setStudents(updatedStudents);
       } else {

@@ -1,12 +1,13 @@
 "use client";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
-import ErrorMessage from "@/components/ErrorMessage";
 import AnimatedButton from "@/components/AnimatedButton";
+import ErrorMessage from "@/components/ErrorMessage";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { broadcastSessionChange, clearClientSessionEnded } from "@/lib/clientSession";
+import { AnimatePresence, motion } from "framer-motion";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 
 export default function AdminLoginPage() {
@@ -99,6 +100,8 @@ export default function AdminLoginPage() {
         setError(data.error);
         return;
       }
+      clearClientSessionEnded();
+      broadcastSessionChange();
       router.push("/admin/dashboard");
     } catch {
       setError("Network error. Please check your connection and try again.");
@@ -123,6 +126,8 @@ export default function AdminLoginPage() {
         setError(data.error);
         return;
       }
+      clearClientSessionEnded();
+      broadcastSessionChange();
       router.push("/admin/dashboard");
     } catch {
       setError("Failed to log in. Please try again.");

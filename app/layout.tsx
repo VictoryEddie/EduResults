@@ -1,11 +1,9 @@
+import QueryProvider from "@/components/QueryProvider";
+import FirebaseCacheGuard from "@/components/FirebaseCacheGuard";
+import { ToastProvider } from "@/components/Toast";
+import { AuthProvider } from "@/context/AuthContext";
 import type { Metadata } from "next";
 import "./globals.css";
-import { AuthProvider } from "@/context/AuthContext";
-import { ToastProvider } from "@/components/Toast";
-import QueryProvider from "@/components/QueryProvider";
-import { Inter } from "next/font/google";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://eduresults-portal.vercel.app";
 
@@ -101,7 +99,7 @@ const jsonLd = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang="en">
       <head>
         {/* Schema.org JSON-LD for Google Rich Results */}
         <script
@@ -114,11 +112,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-screen bg-slate-50 text-[#1B2B4B] font-sans">
         <QueryProvider>
-          <AuthProvider>
-            <ToastProvider>
-              {children}
-            </ToastProvider>
-          </AuthProvider>
+          <FirebaseCacheGuard>
+            <AuthProvider>
+              <ToastProvider>
+                {children}
+              </ToastProvider>
+            </AuthProvider>
+          </FirebaseCacheGuard>
         </QueryProvider>
       </body>
     </html>

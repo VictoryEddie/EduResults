@@ -1,31 +1,29 @@
 "use client";
-import Link from "next/link";
-import { useRouter, usePathname } from "next/navigation";
-import { signOut } from "firebase/auth";
-import { auth } from "@/lib/firebase";
-import { motion, AnimatePresence } from "framer-motion";
-import { Menu, X, LogOut } from "lucide-react";
-import { useState } from "react";
-import { useSessionTimeout } from "@/hooks/useSessionTimeout";
 import { useAuth } from "@/context/AuthContext";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { useSessionTimeout } from "@/hooks/useSessionTimeout";
+import { completeClientLogout } from "@/lib/completeLogout";
+import { useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
+import { LogOut, Menu, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
 
 interface NavbarProps {
   role: "teacher" | "parent" | "admin";
 }
 
 export default function Navbar({ role }: NavbarProps) {
-  const router = useRouter();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const { settings } = useSchoolSettings();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  useSessionTimeout(!!user);
+  useSessionTimeout(role === "admin" || Boolean(user));
 
   const handleLogout = async () => {
-    await signOut(auth);
-    await fetch("/api/session", { method: "DELETE" });
-    router.push("/");
+    await completeClientLogout(queryClient);
   };
 
   const dashboardLink =

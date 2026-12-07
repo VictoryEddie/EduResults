@@ -1,41 +1,40 @@
 "use client";
+import Breadcrumbs from "@/components/Breadcrumbs";
 import Navbar from "@/components/Navbar";
-import Link from "next/link";
 import PageTransition from "@/components/PageTransition";
 import { SkeletonDashboard } from "@/components/Skeleton";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence, easeOut } from "framer-motion";
-import {
-  collection,
-  getDocs,
-  doc,
-  getDoc,
-  updateDoc,
-} from "firebase/firestore";
-import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import Breadcrumbs from "@/components/Breadcrumbs";
-import { useRouter } from "next/navigation";
-import {
-  Users,
-  FileCheck,
-  Clock,
-  TrendingUp,
-  Award,
-  TrendingDown,
-  UserPlus,
-  PenSquare,
-  Eye,
-  Printer,
-  ChevronRight,
-  Edit3,
-  RefreshCw,
-  Calendar,
-  BookOpen,
-  GraduationCap,
-} from "lucide-react";
 import { ACADEMIC_YEARS } from "@/lib/academicYears";
+import { completeClientLogout } from "@/lib/completeLogout";
+import { db } from "@/lib/firebase";
+import { loadClassSummary } from "@/lib/reportClient";
+import { newestTerm, parseTermKey } from "@/lib/reportData";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  collection,
+  getDocs
+} from "firebase/firestore";
+import { motion } from "framer-motion";
+import {
+  Award,
+  BookOpen,
+  Calendar,
+  ChevronRight,
+  Clock,
+  Eye,
+  FileCheck,
+  GraduationCap,
+  PenSquare,
+  Printer,
+  RefreshCw,
+  TrendingDown,
+  TrendingUp,
+  UserPlus,
+  Users
+} from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
 
 const TERMS = ["First Term", "Second Term", "Third Term"];
 
@@ -57,123 +56,27 @@ const cardVariants = {
 };
 
 export default function TeacherDashboard() {
+  const queryClient = useQueryClient();
   usePageTitle("Teacher Dashboard");
   const { user, loading: authLoading } = useAuth();
-  const router = useRouter();
-  const [summary, setSummary] = useState<ClassSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [editingClass, setEditingClass] = useState(false);
-  const [newClassName, setNewClassName] = useState("");
-  const [savingClass, setSavingClass] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [selectedYear, setSelectedYear] = useState("");
-  const [selectedTerm, setSelectedTerm] = useState("");
-  const [availableTerms, setAvailableTerms] = useState<string[]>([]);
+  const [yearChoice, setSelectedYear] = useState<string | null>(null);
+  const [termChoice, setSelectedTerm] = useState<string | null>(null);
+  const { data: latestKey, isError: latestError, isLoading: latestLoading } = useQuery({
+    queryKey: ["teacher-latest-term", user?.uid], enabled: Boolean(user), staleTime: 0,
+    queryFn: async () => { const snap = await getDocs(collection(db, "teachers", user!.uid, "subjects")); return newestTerm(snap.docs.map(d => d.id)) || null; },
+  });
+  const latest = latestKey ? parseTermKey(latestKey) : null;
+  const selectedYear = yearChoice ?? latest?.year ?? "";
+  const selectedTerm = termChoice ?? latest?.term ?? "";
+  const termKey = selectedYear && selectedTerm ? `${selectedYear}-${selectedTerm}` : "";
+  const { data: summary, isLoading: loading, isFetching, isError, refetch: fetchSummary } = useQuery<ClassSummary>({
+    queryKey: ["teacher-summary", user?.uid, termKey], enabled: Boolean(user && termKey), staleTime: 0,
+    queryFn: () => loadClassSummary(user!.uid, termKey),
+  });
+  const refreshing = isFetching && !loading;
+  const errorMsg = !authLoading && !user ? "Your session could not be fully verified. Please log out and log in again." : isError || latestError ? "Failed to load dashboard data. Please check your connection." : null;
 
-  const termKey =
-    selectedYear && selectedTerm ? `${selectedYear}-${selectedTerm}` : "";
-
-  // Fetch available terms that have data
-  useEffect(() => {
-    if (!user) return;
-    getDocs(collection(db, "teachers", user.uid, "subjects")).then((snap) => {
-      const terms = snap.docs.map((d) => d.id);
-      setAvailableTerms(terms);
-      // Auto-select the most recent term if available
-      if (terms.length > 0 && !selectedYear && !selectedTerm) {
-        const mostRecent = terms[0];
-        const [year, ...termParts] = mostRecent.split("-");
-        setSelectedYear(year);
-        setSelectedTerm(termParts.join("-"));
-      }
-    });
-  }, [user]);
-
-  const fetchSummary = async () => {
-    if (!user || !termKey) return;
-
-    setErrorMsg(null);
-    try {
-      const studentsSnap = await getDocs(
-        collection(db, "teachers", user.uid, "students"),
-      );
-      let uploaded = 0;
-      const totals: number[] = [];
-
-      for (const studentDoc of studentsSnap.docs) {
-        const resultDoc = await getDoc(
-          doc(db, "results", studentDoc.id, "terms", termKey),
-        );
-        if (resultDoc.exists()) {
-          uploaded++;
-          const scores = resultDoc.data().scores ?? [];
-          const studentTotal = scores.reduce(
-            (sum: number, s: { total: number }) => sum + s.total,
-            0,
-          );
-          if (scores.length > 0) totals.push(studentTotal / scores.length);
-        }
-      }
-
-      const newSummary = {
-        totalStudents: studentsSnap.size,
-        resultsUploaded: uploaded,
-        classAverage: totals.length
-          ? Math.round(totals.reduce((a, b) => a + b, 0) / totals.length)
-          : 0,
-        highest: totals.length ? Math.round(Math.max(...totals)) : 0,
-        lowest: totals.length ? Math.round(Math.min(...totals)) : 0,
-      };
-
-      setSummary(newSummary);
-
-      // Update the cache per term
-      await updateDoc(doc(db, "teachers", user.uid), {
-        [`cachedStats_${termKey}`]: newSummary,
-      });
-    } catch (err) {
-      console.error("Failed to fetch dashboard summary:", err);
-      setErrorMsg(
-        "Failed to load dashboard data. Please check your connection.",
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (!user) {
-      setLoading(false);
-      setErrorMsg(
-        "Your session could not be fully verified. Please log out and log in again.",
-      );
-      return;
-    }
-
-    setNewClassName(user.className ?? "");
-    if (termKey) {
-      fetchSummary();
-    } else {
-      setLoading(false);
-    }
-  }, [user, authLoading, router, termKey]);
-
-  const handleSaveClassName = async () => {
-    if (!user || !newClassName.trim()) return;
-    setSavingClass(true);
-    await updateDoc(doc(db, "teachers", user.uid), {
-      className: newClassName.trim(),
-    });
-    setSavingClass(false);
-    setEditingClass(false);
-    window.location.reload();
-  };
-
-  if (authLoading || loading)
+  if (authLoading || loading || latestLoading)
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar role="teacher" />
@@ -191,11 +94,7 @@ export default function TeacherDashboard() {
           <div className="bg-red-50 text-red-600 p-8 rounded-[32px] border border-red-100 flex flex-col items-center justify-center text-center shadow-xl shadow-red-100/50">
             <p className="mb-6 font-medium">{errorMsg}</p>
             <button
-              onClick={() => {
-                fetch("/api/session", { method: "DELETE" }).then(() =>
-                  router.push("/teacher/login"),
-                );
-              }}
+              onClick={() => completeClientLogout(queryClient)}
               className="bg-red-600 text-white px-6 py-3 rounded-2xl shadow-lg hover:bg-red-700 transition-all font-bold"
             >
               Force Log Out
@@ -372,7 +271,7 @@ export default function TeacherDashboard() {
             <div>
               <button
                 onClick={() => {
-                  setRefreshing(true);
+
                   fetchSummary();
                 }}
                 disabled={loading || refreshing}

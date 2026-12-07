@@ -1,37 +1,33 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import Modal from "@/components/Modal";
+import Breadcrumbs from "@/components/Breadcrumbs";
+import DemoLockModal from "@/components/DemoLockModal";
 import ErrorMessage from "@/components/ErrorMessage";
+import Modal from "@/components/Modal";
+import Navbar from "@/components/Navbar";
 import PageTransition from "@/components/PageTransition";
 import { SkeletonTable } from "@/components/Skeleton";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useAuth } from "@/context/AuthContext";
+import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { apiMutation } from "@/lib/apiClient";
+import { db } from "@/lib/firebase";
+import { getFirestoreError } from "@/lib/firestoreErrors";
 import {
   collection,
   getDocs,
-  addDoc,
-  doc,
-  serverTimestamp,
-  writeBatch,
-  updateDoc,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
-import { useAuth } from "@/context/AuthContext";
-import { getFirestoreError } from "@/lib/firestoreErrors";
-import { usePageTitle } from "@/hooks/usePageTitle";
-import Breadcrumbs from "@/components/Breadcrumbs";
-import DemoLockModal from "@/components/DemoLockModal";
-import { useDemoLock } from "@/hooks/useDemoLock";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Users,
-  UserPlus,
-  X,
-  Trash2,
-  ShieldCheck,
   Edit3,
   Mail,
+  ShieldCheck,
+  Trash2,
   User,
+  UserPlus,
+  Users,
+  X,
 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 interface Student {
   id: string;
@@ -44,7 +40,7 @@ interface Student {
 export default function StudentsPage() {
   usePageTitle("Manage Students");
   const { user } = useAuth();
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
 
   const [students, setStudents] = useState<Student[]>([]);
   const [form, setForm] = useState({ name: "", parentEmail: "" });
@@ -64,7 +60,7 @@ export default function StudentsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
   const [savingDelete, setSavingDelete] = useState(false);
 
-  const fetchStudents = async () => {
+  const fetchStudents = useCallback(async () => {
     if (!user) return;
     try {
       const snap = await getDocs(
@@ -72,15 +68,15 @@ export default function StudentsPage() {
       );
       setStudents(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Student));
     } catch (err: unknown) {
-      setError(getFirestoreError((err as { code?: string }).code ?? ""));
+      setError(err instanceof Error ? err.message : "Failed to update student records.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     fetchStudents();
-  }, [user]);
+  }, [fetchStudents]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,11 +98,7 @@ export default function StudentsPage() {
 
     setSaving(true);
     try {
-      await addDoc(collection(db, "teachers", user.uid, "students"), {
-        name: form.name,
-        parentEmail: form.parentEmail.toLowerCase(),
-        createdAt: serverTimestamp(),
-      });
+      await apiMutation("/api/teacher/students", "POST", { name: form.name, parentEmail: form.parentEmail });
       setForm({ name: "", parentEmail: "" });
       setShowForm(false);
       await fetchStudents();
@@ -157,53 +149,12 @@ export default function StudentsPage() {
       }
 
       if (Object.keys(updates).length > 0) {
-        await updateDoc(
-          doc(db, "teachers", user.uid, "students", editTarget.id),
-          updates,
-        );
-
-        // Write audit log entries to the server
-        if (updates.name) {
-          await fetch("/api/admin/audit", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "student_name_updated",
-              studentId: editTarget.id,
-              oldName,
-              newName: updates.name,
-              teacherId: user.uid,
-              teacherName: user.name,
-              className: user.className,
-            }),
-          }).catch(() => {}); // Non-blocking — don't fail the edit if audit fails
-        }
-        if (updates.parentEmail) {
-          await fetch("/api/admin/audit", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "student_email_updated",
-              studentId: editTarget.id,
-              studentName: updates.name ?? oldName,
-              oldEmail: editTarget.parentEmail,
-              newEmail: updates.parentEmail,
-              teacherId: user.uid,
-              teacherName: user.name,
-              className: user.className,
-            }),
-          }).catch(() => {});
-        }
-
-        setStudents(
-          students.map((s) =>
-            s.id === editTarget.id ? { ...s, ...updates } : s,
-          ),
-        );
+        await apiMutation("/api/teacher/students", "PATCH", { studentId: editTarget.id, name: editName, parentEmail: editEmail });
+        setStudents(students.map(s => s.id === editTarget.id ? { ...s, ...updates } : s));
       }
       setEditTarget(null);
     } catch (err: unknown) {
-      setEditError(getFirestoreError((err as { code?: string }).code ?? ""));
+      setEditError(err instanceof Error ? err.message : "Failed to update student.");
     } finally {
       setSavingEdit(false);
     }
@@ -220,37 +171,7 @@ export default function StudentsPage() {
       const studentDoc = students.find((s) => s.id === deleteTarget.id);
       if (!studentDoc) return;
 
-      const fullName =
-        studentDoc.name ||
-        `${studentDoc.firstName || ""} ${studentDoc.lastName || ""}`.trim();
-
-      const batch = writeBatch(db);
-      batch.set(doc(db, "orphanedStudents", deleteTarget.id), {
-        ...studentDoc,
-        originalTeacherId: user.uid,
-        originalTeacherName: user.name,
-        originalClassName: user.className,
-        orphanedAt: serverTimestamp(),
-        archivedByTeacher: true,
-      });
-      batch.delete(doc(db, "teachers", user.uid, "students", deleteTarget.id));
-      await batch.commit();
-
-      // Write audit log
-      await fetch("/api/admin/audit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "student_removed",
-          studentId: deleteTarget.id,
-          studentName: fullName,
-          parentEmail: studentDoc.parentEmail,
-          teacherId: user.uid,
-          teacherName: user.name,
-          className: user.className,
-        }),
-      }).catch(() => {});
-
+      await apiMutation("/api/teacher/students", "DELETE", { studentId: deleteTarget.id });
       setStudents(students.filter((s) => s.id !== deleteTarget.id));
       setDeleteTarget(null);
     } catch (err: unknown) {
@@ -513,7 +434,7 @@ export default function StudentsPage() {
               className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-6 py-4 text-sm font-bold focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all"
             />
             <p className="text-[11px] text-slate-400 mt-2 ml-1">
-              Changing this email will immediately affect which parent can view this student's results.
+              Changing this email will immediately affect which parent can view this student&apos;s results.
             </p>
           </div>
 

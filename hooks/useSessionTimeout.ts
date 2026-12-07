@@ -1,21 +1,20 @@
 "use client";
-import { useEffect, useRef } from "react";
-import { signOut } from "firebase/auth";
-import { auth } from "@/lib/firebase";
+import { completeClientLogout } from "@/lib/completeLogout";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
 
 const TIMEOUT_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 export function useSessionTimeout(enabled = true) {
+  const queryClient = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const resetTimer = () => {
+  const resetTimer = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
-      await signOut(auth);
-      await fetch("/api/session", { method: "DELETE" });
-      window.location.href = "/";
+      await completeClientLogout(queryClient, "expired");
     }, TIMEOUT_MS);
-  };
+  }, [queryClient]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -26,5 +25,5 @@ export function useSessionTimeout(enabled = true) {
       events.forEach((e) => window.removeEventListener(e, resetTimer));
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [enabled]);
+  }, [enabled, resetTimer]);
 }

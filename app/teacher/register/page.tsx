@@ -1,19 +1,14 @@
 "use client";
+import AnimatedButton from "@/components/AnimatedButton";
+import ErrorMessage from "@/components/ErrorMessage";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { getAuthError } from "@/lib/authErrors";
+import { registerAccount } from "@/lib/authFlows";
+import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import {
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-} from "firebase/auth";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
-import { motion } from "framer-motion";
-import { auth, db } from "@/lib/firebase";
-import { getAuthError } from "@/lib/authErrors";
-import ErrorMessage from "@/components/ErrorMessage";
-import AnimatedButton from "@/components/AnimatedButton";
-import { usePageTitle } from "@/hooks/usePageTitle";
-import { useSchoolSettings } from "@/hooks/useSchoolSettings";
 
 export default function TeacherRegister() {
   usePageTitle("Teacher Registration");
@@ -54,79 +49,11 @@ export default function TeacherRegister() {
 
     setLoading(true);
     try {
-      // 1. Validate Access Key
-      const keyRes = await fetch("/api/validate-key", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: form.accessKey }),
-      });
-      const keyData = await keyRes.json();
-      if (!keyRes.ok) {
-        setError(keyData.error);
-        setLoading(false);
-        return;
-      }
-
-      // 2. Check class name uniqueness
-      const classRes = await fetch("/api/validate-class", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ className: form.className }),
-      });
-      const classData = await classRes.json();
-      if (!classRes.ok) {
-        setError(classData.error);
-        setLoading(false);
-        return;
-      }
-
-      // 3. All validations passed, create account
-      const { user } = await createUserWithEmailAndPassword(
-        auth,
-        form.email,
-        form.password,
-      );
-
-      const idToken = await user.getIdToken();
-
-      // Step 4: Save teacher profile to Firestore via server-side API (more reliable)
-      const profileRes = await fetch("/api/create-profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          idToken,
-          role: "teacher",
-          profileData: {
-            name: `${form.firstName} ${form.lastName}`,
-            email: form.email.toLowerCase(),
-            className: form.className,
-          },
-        }),
-      });
-
-      if (!profileRes.ok) {
-        const data = await profileRes.json();
-        throw new Error(data.error || "Failed to create profile");
-      }
-
-      await sendEmailVerification(user);
-      await fetch("/api/send-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: `${form.firstName} ${form.lastName}`,
-          email: form.email,
-        }),
-      });
-
-      await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, role: "teacher" }),
-      });
+      await registerAccount("teacher", form.email, form.password, { name: `${form.firstName} ${form.lastName}`, className: form.className }, form.accessKey);
       router.push("/teacher/login");
     } catch (err: unknown) {
-      setError(getAuthError((err as { code?: string }).code ?? ""));
+      const code = (err as { code?: string }).code;
+      setError(code ? getAuthError(code) : err instanceof Error ? err.message : "Registration failed.");
     } finally {
       setLoading(false);
     }

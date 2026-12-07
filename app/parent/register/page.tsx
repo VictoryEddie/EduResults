@@ -1,15 +1,13 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { createUserWithEmailAndPassword } from "firebase/auth";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
-import { motion } from "framer-motion";
-import { auth, db } from "@/lib/firebase";
-import { getAuthError } from "@/lib/authErrors";
 import ErrorMessage from "@/components/ErrorMessage";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { getAuthError } from "@/lib/authErrors";
+import { registerAccount } from "@/lib/authFlows";
+import { motion } from "framer-motion";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 export default function ParentRegister() {
   usePageTitle("Parent Registration");
@@ -45,57 +43,11 @@ export default function ParentRegister() {
 
     setLoading(true);
     try {
-      // Step 1: Check via server-side API if email is linked to any student
-      const checkRes = await fetch("/api/check-parent-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.email }),
-      });
-      const checkData = await checkRes.json();
-      if (!checkRes.ok) {
-        setError(checkData.error);
-        setLoading(false);
-        return;
-      }
-
-      // Step 2: Create Firebase Auth account
-      const { user } = await createUserWithEmailAndPassword(
-        auth,
-        form.email,
-        form.password,
-      );
-
-      const idToken = await user.getIdToken();
-
-      // Step 3: Save parent profile to Firestore via server-side API (more reliable)
-      const profileRes = await fetch("/api/create-profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          idToken,
-          role: "parent",
-          profileData: {
-            name: `${form.firstName} ${form.lastName}`,
-            email: form.email.toLowerCase(),
-          },
-        }),
-      });
-
-      if (!profileRes.ok) {
-        const data = await profileRes.json();
-        throw new Error(data.error || "Failed to create profile");
-      }
-
-      // Create server-side session cookie
-      await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, role: "parent" }),
-      });
+      await registerAccount("parent", form.email, form.password, { name: `${form.firstName} ${form.lastName}` });
       router.push("/parent/login");
     } catch (err: unknown) {
       const code = (err as { code?: string }).code ?? "";
-      setError(getAuthError(code));
+      setError(code ? getAuthError(code) : err instanceof Error ? err.message : "Registration failed.");
     } finally {
       setLoading(false);
     }

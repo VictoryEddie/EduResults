@@ -1,6 +1,7 @@
+import { adminAuth, adminDb } from "@/lib/firebaseAdmin";
+import { DEMO_EMAILS } from "@/lib/policies";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
 import { NextRequest, NextResponse } from "next/server";
-import { adminAuth } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
   const ip = getIP(req);
@@ -19,25 +20,29 @@ export async function POST(req: NextRequest) {
   try {
     const { role, email } = await req.json();
 
-    if (role !== "teacher") {
+    if (role !== "teacher" && role !== "parent") {
       return NextResponse.json({ error: "Invalid role for this endpoint." }, { status: 400 });
     }
 
-    if (!email) {
+    if (typeof email !== "string" || !DEMO_EMAILS[role as keyof typeof DEMO_EMAILS].some(e => e === email.trim().toLowerCase())) {
       return NextResponse.json(
-        { error: "Email is required for demo login." },
-        { status: 400 },
+        { error: "Demo account not permitted." },
+        { status: 403 },
       );
     }
 
     // Look up the user in Firebase Auth
-    const userRecord = await adminAuth.getUserByEmail(email);
+    const userRecord = await adminAuth.getUserByEmail(email.trim().toLowerCase());
+    const profile = await adminDb.collection(role === "teacher" ? "teachers" : "parents").doc(userRecord.uid).get();
+    if (userRecord.disabled || !profile.exists || profile.data()!.email?.toLowerCase() !== email.trim().toLowerCase()) {
+      return NextResponse.json({ error: "Demo account not configured." }, { status: 403 });
+    }
 
     // Create a custom token that the client can use to sign in
-    const customToken = await adminAuth.createCustomToken(userRecord.uid);
+    const customToken = await adminAuth.createCustomToken(userRecord.uid, { demo: true });
 
     return NextResponse.json({ customToken });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Demo login error:", error);
     return NextResponse.json(
       { error: "Failed to authenticate demo user. Ensure the demo account exists." },

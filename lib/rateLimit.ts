@@ -1,6 +1,6 @@
-import { NextRequest } from "next/server";
-import { Ratelimit } from "@upstash/ratelimit";
+import { Ratelimit, type Duration } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+import { NextRequest } from "next/server";
 
 const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
 const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -19,7 +19,7 @@ setInterval(() => {
   for (const [key, entry] of memoryStore.entries()) {
     if (now > entry.reset) memoryStore.delete(key);
   }
-}, 10 * 60 * 1000);
+}, 10 * 60 * 1000).unref();
 
 /**
  * Checks whether a request should be allowed based on rate limit rules.
@@ -29,17 +29,17 @@ export async function checkRateLimit(key: string, max: number, windowMs: number)
   if (redis) {
     const windowSecs = Math.max(1, Math.floor(windowMs / 1000));
     const limiterKey = `${max}-${windowSecs}s`;
-    
+
     if (!limiters.has(limiterKey)) {
       limiters.set(
         limiterKey,
         new Ratelimit({
           redis,
-          limiter: Ratelimit.slidingWindow(max, `${windowSecs} s` as any),
+          limiter: Ratelimit.slidingWindow(max, `${windowSecs} s` as Duration),
         })
       );
     }
-    
+
     const limiter = limiters.get(limiterKey)!;
     const { success } = await limiter.limit(key);
     return success;
@@ -77,6 +77,6 @@ export function getIP(req: NextRequest): string {
   const realIp = req.headers.get("x-real-ip");
   if (realIp) return realIp;
 
-  return (req as any).ip || "127.0.0.1";
+  return (req as NextRequest & { ip?: string }).ip || "127.0.0.1";
 }
 

@@ -1,28 +1,26 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
-import Navbar from "@/components/Navbar";
-import ErrorMessage from "@/components/ErrorMessage";
-import AnimatedButton from "@/components/AnimatedButton";
-import { usePageTitle } from "@/hooks/usePageTitle";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import DemoLockModal from "@/components/DemoLockModal";
+import ErrorMessage from "@/components/ErrorMessage";
+import Navbar from "@/components/Navbar";
 import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Settings,
-  School,
+  CheckCircle2,
+  Image as ImageIcon,
+  Loader2,
   MapPin,
   Quote,
-  Image as ImageIcon,
   Save,
-  CheckCircle2,
-  Loader2,
+  School,
+  Settings,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 
 export default function AdminSettings() {
   usePageTitle("School Settings");
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
 
   const [form, setForm] = useState({
     schoolName: "",

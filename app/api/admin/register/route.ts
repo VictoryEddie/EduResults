@@ -1,7 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
 import bcrypt from "bcryptjs";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   const ip = getIP(req);

@@ -1,23 +1,22 @@
 "use client";
-import Navbar from "@/components/Navbar";
+import Breadcrumbs from "@/components/Breadcrumbs";
 import Modal from "@/components/Modal";
-import AnimatedButton from "@/components/AnimatedButton";
+import Navbar from "@/components/Navbar";
 import { SkeletonTable } from "@/components/Skeleton";
 import { useToast } from "@/components/Toast";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import Breadcrumbs from "@/components/Breadcrumbs";
-import { 
-  AlertTriangle, 
-  UserPlus, 
-  Mail, 
-  History, 
-  GraduationCap, 
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  ShieldAlert
+  GraduationCap,
+  History,
+  Mail,
+  ShieldAlert,
+  UserPlus
 } from "lucide-react";
+import { useEffect, useState } from "react";
 
 interface OrphanedStudent {
   id: string;
@@ -49,6 +48,7 @@ export default function OrphanedPage() {
       fetch("/api/admin/orphaned"),
       fetch("/api/admin/teachers"),
     ]);
+    if (!studentsRes.ok || !teachersRes.ok) throw new Error("Could not refresh records.");
     const studentsData = await studentsRes.json();
     const teachersData = await teachersRes.json();
     setStudents(studentsData.students ?? []);
@@ -56,7 +56,15 @@ export default function OrphanedPage() {
     setLoading(false);
   };
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetch("/api/admin/orphaned"), fetch("/api/admin/teachers")])
+      .then(async ([a, b]) => [await a.json(), await b.json()])
+      .then(([a, b]) => { if (active) { setStudents(a.students ?? []); setTeachers(b.teachers ?? []); } })
+      .catch(() => { if (active) showToast("Could not load records. Please refresh to retry.", "error"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [showToast]);
 
   const handleAssign = async () => {
     if (!assignTarget || !selectedTeacher) {
@@ -64,21 +72,24 @@ export default function OrphanedPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/orphaned/assign", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ studentId: assignTarget.id, teacherId: selectedTeacher }),
-    });
-    if (res.ok) {
-      showToast(`${assignTarget.name} has been reassigned.`, "success");
-      setAssignTarget(null);
-      setSelectedTeacher("");
-      fetchData();
-    } else {
-      const data = await res.json();
-      showToast(data.error ?? "Failed to reassign student.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/orphaned/assign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId: assignTarget.id, teacherId: selectedTeacher }),
+      });
+      if (res.ok) {
+        showToast(`${assignTarget.name} has been reassigned.`, "success");
+        setAssignTarget(null);
+        setSelectedTeacher("");
+        await fetchData();
+      } else {
+        const data = await res.json();
+        showToast(data.error ?? "Failed to reassign student.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "Reassignment failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   return (
@@ -86,12 +97,12 @@ export default function OrphanedPage() {
       {/* Ambient background decoration */}
       <div className="absolute top-0 right-0 w-[50%] h-[50%] bg-amber-100/30 rounded-full blur-[120px] -z-10" />
       <div className="absolute bottom-0 left-0 w-[40%] h-[40%] bg-purple-100/30 rounded-full blur-[120px] -z-10" />
-      
+
       <Navbar role="admin" />
-      
+
       <main className="max-w-5xl mx-auto px-6 py-12 relative z-10">
         <Breadcrumbs />
-        
+
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mb-10 flex items-center gap-4">
           <div className="p-3 bg-blue-600 rounded-2xl shadow-lg shadow-blue-100">
             <AlertTriangle className="w-6 h-6 text-white" />
@@ -112,7 +123,7 @@ export default function OrphanedPage() {
             <p className="text-slate-500 font-medium">All students are currently assigned to active teachers.</p>
           </motion.div>
         ) : (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             className="bg-white/80 backdrop-blur-md rounded-[32px] border border-white shadow-2xl shadow-slate-200/40 overflow-hidden"
@@ -129,8 +140,8 @@ export default function OrphanedPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
-                    {students.map((student, i) => (
-                      <motion.tr 
+                    {students.map((student) => (
+                      <motion.tr
                         key={student.id}
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
@@ -168,7 +179,7 @@ export default function OrphanedPage() {
                         </td>
                         <td className="px-8 py-5">
                           <div className="flex justify-end">
-                            <button 
+                            <button
                               onClick={() => { setAssignTarget(student); setSelectedTeacher(""); }}
                               className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-2xl text-xs font-black transition-all shadow-lg shadow-blue-100"
                             >
@@ -197,12 +208,12 @@ export default function OrphanedPage() {
               <p className="text-xl font-black text-blue-700">{assignTarget?.name}</p>
             </div>
           </div>
-          
+
           <div className="mb-8">
             <label className="block text-sm font-black text-slate-700 mb-3 ml-1 uppercase tracking-widest text-[10px]">Select Receiving Teacher</label>
             <div className="relative">
-              <select 
-                value={selectedTeacher} 
+              <select
+                value={selectedTeacher}
                 onChange={(e) => setSelectedTeacher(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-6 py-4 text-sm font-bold focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all appearance-none"
               >
@@ -214,16 +225,16 @@ export default function OrphanedPage() {
               <ChevronRight className="absolute right-6 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none rotate-90" />
             </div>
           </div>
-          
+
           <div className="flex gap-3">
-            <button 
+            <button
               disabled={saving}
               onClick={handleAssign}
               className="flex-1 bg-blue-600 text-white py-4 rounded-2xl font-black hover:bg-blue-700 transition-all shadow-xl shadow-blue-200"
             >
               {saving ? "Processing..." : "Confirm Reassignment"}
             </button>
-            <button 
+            <button
               onClick={() => setAssignTarget(null)}
               className="flex-1 bg-slate-100 text-slate-500 py-4 rounded-2xl font-black hover:bg-slate-200 transition-all"
             >

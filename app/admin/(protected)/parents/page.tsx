@@ -1,25 +1,24 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import Modal from "@/components/Modal";
-import AnimatedButton from "@/components/AnimatedButton";
-import { SkeletonTable } from "@/components/Skeleton";
-import { useToast } from "@/components/Toast";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { usePageTitle } from "@/hooks/usePageTitle";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import DemoLockModal from "@/components/DemoLockModal";
+import Modal from "@/components/Modal";
+import Navbar from "@/components/Navbar";
+import { SkeletonTable } from "@/components/Skeleton";
+import { useToast } from "@/components/Toast";
 import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Users,
+  Baby,
+  Mail,
   Search,
   Trash2,
-  Mail,
-  Baby,
   UserCircle2,
   UserPlus,
+  Users,
 } from "lucide-react";
+import { useState } from "react";
 
 interface Parent {
   id: string;
@@ -31,8 +30,8 @@ interface Parent {
 export default function AdminParentsPage() {
   usePageTitle("Manage Parents");
   const { showToast } = useToast();
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
-  
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+
   const { data: parents = [], isLoading: loading, isError, refetch: fetchParents } = useQuery<Parent[]>({
     queryKey: ['admin-parents'],
     queryFn: async () => {
@@ -61,19 +60,24 @@ export default function AdminParentsPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/parents", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ parentId: deleteTarget.id }),
-    });
-    if (res.ok) {
-      showToast(`${deleteTarget.name}'s account has been removed.`, "success");
-      setDeleteTarget(null);
-      fetchParents();
-    } else {
-      showToast("Failed to remove parent. Please try again.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/parents", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parentId: deleteTarget.id }),
+      });
+      if (res.ok) {
+        const outcome = await res.json();
+        if (outcome.authCleanupPending) { showToast("Access removed. Authentication cleanup is pending. Press Delete again to retry cleanup.", "warning"); return; }
+        showToast(`${deleteTarget.name}'s account has been removed.`, "success");
+        setDeleteTarget(null);
+        fetchParents();
+      } else {
+        showToast("Failed to remove parent. Please try again.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const handleAddParent = async () => {
@@ -95,26 +99,30 @@ export default function AdminParentsPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/parents", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newParent),
-    });
-    if (res.ok) {
-      showToast("Parent account created successfully!", "success");
-      setAddModalOpen(false);
-      setNewParent({
-        firstName: "",
-        lastName: "",
-        email: "",
-        password: "",
+    try {
+      const res = await fetch("/api/admin/parents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newParent),
       });
-      fetchParents();
-    } else {
-      const data = await res.json();
-      showToast(data.error ?? "Failed to create parent account.", "error");
-    }
-    setSaving(false);
+      if (res.ok) {
+        const outcome = await res.json();
+        showToast(outcome.resumed ? "Parent account recovered. Its existing password is unchanged." : "Parent account created successfully!", "success");
+        setAddModalOpen(false);
+        setNewParent({
+          firstName: "",
+          lastName: "",
+          email: "",
+          password: "",
+        });
+        fetchParents();
+      } else {
+        const data = await res.json();
+        showToast(data.error ?? "Failed to create parent account.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const filtered = parents.filter((p) =>
@@ -204,7 +212,7 @@ export default function AdminParentsPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
-                    {filtered.map((parent, i) => (
+                    {filtered.map((parent) => (
                       <motion.tr
                         key={parent.id}
                         initial={{ opacity: 0 }}

@@ -1,6 +1,6 @@
 "use client";
-import { createContext, useContext, useState, useCallback } from "react";
-import { motion, AnimatePresence, easeOut } from "framer-motion";
+import { AnimatePresence, easeOut, motion } from "framer-motion";
+import { createContext, useCallback, useContext, useState } from "react";
 
 type ToastType = "success" | "error" | "warning";
 

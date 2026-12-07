@@ -1,5 +1,5 @@
 "use client";
-import { m, AnimatePresence, LazyMotion, domAnimation, easeOut } from "framer-motion";
+import { AnimatePresence, LazyMotion, domAnimation, easeOut, m } from "framer-motion";
 import { useEffect, useRef } from "react";
 
 interface ModalProps {

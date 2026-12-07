@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { verifyAdminSession } from "@/lib/verifyAdminSession";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit";
+import { verifyAdminSession } from "@/lib/verifyAdminSession";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
     const doc = await adminDb.collection("adminConfig").doc("schoolSettings").get();
     if (!doc.exists) {

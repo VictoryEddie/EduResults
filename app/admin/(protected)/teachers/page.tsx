@@ -1,25 +1,24 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import Modal from "@/components/Modal";
-import AnimatedButton from "@/components/AnimatedButton";
-import { SkeletonTable } from "@/components/Skeleton";
-import { useToast } from "@/components/Toast";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { usePageTitle } from "@/hooks/usePageTitle";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import DemoLockModal from "@/components/DemoLockModal";
+import Modal from "@/components/Modal";
+import Navbar from "@/components/Navbar";
+import { SkeletonTable } from "@/components/Skeleton";
+import { useToast } from "@/components/Toast";
 import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  GraduationCap,
-  Search,
   Building2,
-  Trash2,
+  GraduationCap,
   Mail,
-  Users,
+  Search,
+  Trash2,
   UserPlus,
+  Users,
 } from "lucide-react";
+import { useState } from "react";
 
 interface Teacher {
   id: string;
@@ -32,7 +31,7 @@ interface Teacher {
 export default function AdminTeachersPage() {
   usePageTitle("Manage Teachers");
   const { showToast } = useToast();
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
   const { data: teachers = [], isLoading: loading, isError, refetch: fetchTeachers } = useQuery<Teacher[]>({
     queryKey: ['admin-teachers'],
     queryFn: async () => {
@@ -64,19 +63,24 @@ export default function AdminTeachersPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/teachers", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ teacherId: deleteTarget.id }),
-    });
-    if (res.ok) {
-      showToast(`${deleteTarget.name} has been removed.`, "success");
-      setDeleteTarget(null);
-      fetchTeachers();
-    } else {
-      showToast("Failed to remove teacher. Please try again.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/teachers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teacherId: deleteTarget.id }),
+      });
+      if (res.ok) {
+        const outcome = await res.json();
+        if (outcome.authCleanupPending) { showToast("Access removed. Authentication cleanup is pending. Press Delete again to retry cleanup.", "warning"); return; }
+        showToast(`${deleteTarget.name} has been removed.`, "success");
+        setDeleteTarget(null);
+        fetchTeachers();
+      } else {
+        showToast("Failed to remove teacher. Please try again.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const handleAddTeacher = async () => {
@@ -99,27 +103,31 @@ export default function AdminTeachersPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/teachers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newTeacher),
-    });
-    if (res.ok) {
-      showToast("Teacher added successfully!", "success");
-      setAddModalOpen(false);
-      setNewTeacher({
-        firstName: "",
-        lastName: "",
-        email: "",
-        className: "",
-        password: "",
+    try {
+      const res = await fetch("/api/admin/teachers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newTeacher),
       });
-      fetchTeachers();
-    } else {
-      const data = await res.json();
-      showToast(data.error ?? "Failed to add teacher.", "error");
-    }
-    setSaving(false);
+      if (res.ok) {
+        const outcome = await res.json();
+        showToast(outcome.resumed ? "Teacher account recovered. Its existing password is unchanged." : "Teacher added successfully!", "success");
+        setAddModalOpen(false);
+        setNewTeacher({
+          firstName: "",
+          lastName: "",
+          email: "",
+          className: "",
+          password: "",
+        });
+        fetchTeachers();
+      } else {
+        const data = await res.json();
+        showToast(data.error ?? "Failed to add teacher.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const handleUpdateClass = async () => {
@@ -132,24 +140,27 @@ export default function AdminTeachersPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/teachers/class-name", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        teacherId: classTarget.id,
-        className: newClass.trim(),
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      showToast("Class name updated successfully.", "success");
-      setClassTarget(null);
-      setNewClass("");
-      fetchTeachers();
-    } else {
-      showToast(data.error ?? "Failed to update class name.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/teachers/class-name", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          teacherId: classTarget.id,
+          className: newClass.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("Class name updated successfully.", "success");
+        setClassTarget(null);
+        setNewClass("");
+        fetchTeachers();
+      } else {
+        showToast(data.error ?? "Failed to update class name.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const filtered = teachers.filter(
@@ -244,7 +255,7 @@ export default function AdminTeachersPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
-                    {filtered.map((teacher, i) => (
+                    {filtered.map((teacher) => (
                       <motion.tr
                         key={teacher.id}
                         initial={{ opacity: 0 }}

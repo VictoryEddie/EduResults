@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { canUsePortal } from "@/lib/policies";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
+import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 
 // 24 hours in milliseconds
 const SESSION_DURATION = 24 * 60 * 60 * 1000;
@@ -22,8 +24,8 @@ export async function POST(req: NextRequest) {
     // First, verify the ID token to get the UID
     let decodedToken;
     try {
-      decodedToken = await adminAuth.verifyIdToken(idToken);
-    } catch (verifyError: any) {
+      decodedToken = await adminAuth.verifyIdToken(idToken, true);
+    } catch {
       console.error("Session API: ID token verification failed");
       return NextResponse.json(
         { error: "Invalid authentication token." },
@@ -44,6 +46,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!canUsePortal(decodedToken, role, userDoc.data()!, process.env.ENABLE_DEMO_LOGIN === "true")) {
+      return NextResponse.json({ error: "Please verify your email before signing in. Check your inbox or sign in again to request a verification email." }, { status: 403 });
+    }
+
     // Verify the ID token and create a session cookie
     const sessionCookie = await adminAuth.createSessionCookie(idToken, {
       expiresIn: SESSION_DURATION,
@@ -52,6 +58,8 @@ export async function POST(req: NextRequest) {
     const cookieName = role === "teacher" ? "teacher-token" : "parent-token";
 
     const response = NextResponse.json({ success: true });
+    response.cookies.set(role === "teacher" ? "parent-token" : "teacher-token", "", { maxAge: 0, path: "/" });
+    response.cookies.set("admin-token", "", { maxAge: 0, path: "/" });
     response.cookies.set(cookieName, sessionCookie, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
@@ -61,8 +69,8 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (error: any) {
-    console.error("Session API Error:", error.message);
+  } catch (error: unknown) {
+    console.error("Session API Error:", error instanceof Error ? error.message : "Unknown error");
     return NextResponse.json(
       { error: "Failed to create session. Please try again." },
       { status: 401 },
@@ -70,8 +78,20 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE() {
-  const response = NextResponse.json({ success: true });
+export async function DELETE(req: NextRequest) {
+  const adminToken = req.cookies.get("admin-token")?.value;
+  let adminSessionRevoked = true;
+  if (adminToken) {
+    const hash = crypto.createHash("sha256").update(adminToken).digest("hex");
+    try {
+      await adminDb.collection("adminSessions").doc(hash).delete();
+    } catch {
+      adminSessionRevoked = false;
+      console.error("Admin session record could not be revoked during logout.");
+    }
+  }
+  // Always expire browser credentials, even if server-side record cleanup fails.
+  const response = NextResponse.json({ success: true, adminSessionRevoked });
   response.cookies.set("teacher-token", "", { maxAge: 0, path: "/" });
   response.cookies.set("parent-token", "", { maxAge: 0, path: "/" });
   response.cookies.set("admin-token", "", { maxAge: 0, path: "/" });

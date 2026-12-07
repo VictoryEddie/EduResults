@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
       .where("parentEmail", "==", email.toLowerCase())
       .limit(1)
       .get();
-      
+
     if (studentsSnap.empty) {
       return NextResponse.json({ error: "This email is not linked to any student. Please contact your child's teacher." }, { status: 404 });
     }
