@@ -1,4 +1,4 @@
-import { createManagedAccount, removeManagedAccount } from "@/lib/accountManagement";
+import { createManagedAccount, listPendingAccountCleanup, removeManagedAccount } from "@/lib/accountManagement";
 import { apiError } from "@/lib/apiErrors";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { RequestError } from "@/lib/policies";
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorised." }, { status: 401 });
 
   try {
-    const parentsSnap = await adminDb.collection("parents").get();
+    const [parentsSnap, pendingCleanup] = await Promise.all([adminDb.collection("parents").get(), listPendingAccountCleanup("parent")]);
 
     const students = await adminDb.collectionGroup("students").get();
     const counts = new Map<string, number>();
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       const email = String(student.data().parentEmail || "").toLowerCase();
       counts.set(email, (counts.get(email) || 0) + 1);
     }
-    const parents = parentsSnap.docs.map(d => ({ id: d.id, ...d.data(), childCount: counts.get(String(d.data().email).toLowerCase()) || 0 }));
+    const parents = [...parentsSnap.docs.map(d => ({ id: d.id, ...d.data(), childCount: counts.get(String(d.data().email).toLowerCase()) || 0 })), ...pendingCleanup];
     return NextResponse.json({ parents });
   } catch {
     return NextResponse.json(

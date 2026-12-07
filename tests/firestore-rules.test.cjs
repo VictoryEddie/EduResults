@@ -41,6 +41,11 @@ if (!host) {
       await db.doc('parents/rules-stranger').set({ email: 'parent@example.test' });
       await db.doc(studentPath).set({ name: 'Student', parentEmail: 'parent@example.test' });
       await db.doc(resultPath).set({ teacherId: 'rules-teacher', parentEmail: 'parent@example.test', published: false });
+      assert.equal((await getDoc(doc(teacher, 'teachers/rules-teacher'))).exists(), true);
+      assert.equal((await getDoc(doc(demo, 'teachers/rules-demo'))).exists(), true);
+      await denied(getDoc(doc(parent, 'teachers/rules-teacher')));
+      await denied(getDoc(doc(stranger, 'teachers/rules-teacher')));
+      await denied(getDoc(doc(demo, 'teachers/rules-teacher')));
       assert.equal((await getDoc(doc(teacher, resultPath))).exists(), true);
       assert.equal((await getDoc(doc(teacher, 'results/rules-student/terms/missing'))).exists(), false);
       await denied(getDoc(doc(parent, resultPath)));

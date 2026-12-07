@@ -16,7 +16,7 @@ Primary code: `lib/authFlows.ts`, `lib/apiClient.ts`, `app/api/create-profile/ro
 
 **Now:** Both roles share one account-management service. A private provisioning record stores a random UID before Auth creation. Retrying resumes that identity without adopting another account or resetting a password. Profile/class/audit writes are transactional. An account recreated after removal gets a fresh UID, so the old identity is not revived.
 
-Removal atomically archives teacher students, releases the class reservation, removes the profile, creates an actor-bound audit, and records a private removal marker. Auth cleanup follows separately. A transient cleanup failure returns successful access removal with `authCleanupPending`, keeps the existing delete dialog available, and permits retry without duplicate archival or audit entries. A removed identity cannot recreate its own profile while cleanup is pending.
+Removal atomically archives teacher students, releases the class reservation, removes the profile, creates an actor-bound audit, and records a private removal marker. Auth cleanup follows separately. A transient cleanup failure returns successful access removal with `authCleanupPending`; the pending identity remains visible in the administrator list after reload and permits retry without duplicate archival or audit entries. A removed identity cannot recreate its own profile while cleanup is pending.
 
 Class changes reserve names case-insensitively and avoid duplicate events for no-op retries. Student reassignment preserves historical class/author snapshots and tolerates a repeated successful request. Mutation handlers release loading state on network errors.
 
@@ -77,3 +77,18 @@ Final local evidence:
 - `npm ls @grpc/grpc-js protobufjs --all`: resolved `@grpc/grpc-js` 1.14.7 and `protobufjs` 7.6.6 through Firebase client, Admin, and tooling ownership paths.
 - Firestore emulator rerun: **BLOCKED** on this machine because Java is not installed. The test source covers ten denied operations and four allowed client operations using real SDKs and synthetic emulator claims; it does not prove Firebase Auth issuance or deployed-rule behavior.
 - Edge logout/history rerun: **BLOCKED before the first login completed** because the configured live demo Firebase fetch failed, then the harness timed out waiting for `/teacher/dashboard`. This is not a browser-journey pass. Historical passing evidence remains useful but does not replace this failed current rerun.
+
+## Reconciliation finding remediation — 2026-12-07
+
+Status: **RESOLVED locally, with external emulator/browser/SMTP limits recorded below.**
+
+- Login and logout cookie mutations are serialized across tabs with an origin-wide browser lock. Logout events carry their marker and are ignored after a newer login clears it; unsupported browsers fail closed for login while logout still conceals data and attempts server revocation.
+- Teacher profile documents are client-readable only by their owning teacher identity; parent reports use the historical teacher snapshot already stored with the result.
+- Admin self-registration reserves the normalized email deterministically and commits the admin record with its audit entry in one transaction.
+- Ranking compares the same two-decimal aggregate displayed in reports.
+- SMTP acceptance and Firestore receipt recording are separate outcomes. Jobs are revalidated immediately before dispatch, unresolved sends remain visibly pending, and terminal states cannot be downgraded or automatically retried.
+- Pending Authentication cleanup is returned by the admin APIs and remains visible after reload for an explicit retry.
+- Republishing after a guardian change creates the current recipient's job and cancels only stale, definitely-unsent work. Returning to an earlier guardian safely reactivates only their unsent job.
+- The teacher publication UI treats queue or receipt uncertainty as a warning even when no recipient is classified as failed.
+
+Final evidence: the regression suite has 64 passing tests and one Firestore-emulator skip; the production build and TypeScript pass; ESLint reports zero errors and the same eight existing image warnings. A separate read-only `gpt-6.2-astra` reviewer found cross-tab and notification race defects, which were corrected and rechecked. Firestore-emulator execution remains blocked because Java is not installed. Real SMTP delivery, deployed Firestore rules, and live two-tab browser timing were not exercised. No deployment, migration, or remote push was performed.

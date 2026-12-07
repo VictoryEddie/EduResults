@@ -1,6 +1,9 @@
+import { apiError } from "@/lib/apiErrors";
 import { adminDb } from "@/lib/firebaseAdmin";
+import { RequestError } from "@/lib/policies";
 import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
 import bcrypt from "bcryptjs";
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
@@ -33,32 +36,21 @@ export async function POST(req: NextRequest) {
     }
 
     /* Check if an admin account already exists with this email */
-    const existing = await adminDb.collection("admins").where("email", "==", email.toLowerCase()).limit(1).get();
-    if (!existing.empty) {
-      return NextResponse.json({ error: "An admin account with this email already exists." }, { status: 409 });
-    }
+    const normalizedEmail = email.toLowerCase();
 
     /* Hash the password before storing — salt rounds of 12 is the recommended minimum */
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    await adminDb.collection("admins").add({
-      name,
-      email: email.toLowerCase(),
-      password: hashedPassword,
-      createdAt: new Date().toISOString(),
-    });
-
-    /* Audit log */
-    await adminDb.collection("auditLog").add({
-      action: "admin_registered",
-      name,
-      email: email.toLowerCase(),
-      ip,
-      timestamp: new Date().toISOString(),
+    const adminRef = adminDb.collection("admins").doc(createHash("sha256").update(normalizedEmail).digest("hex"));
+    const existingQuery = adminDb.collection("admins").where("email", "==", normalizedEmail).limit(1);
+    await adminDb.runTransaction(async tx => {
+      const [reserved, existing] = await Promise.all([tx.get(adminRef), tx.get(existingQuery)]);
+      if (reserved.exists || !existing.empty) throw new RequestError("An admin account with this email already exists.", 409);
+      const timestamp = new Date().toISOString();
+      tx.create(adminRef, { name, email: normalizedEmail, password: hashedPassword, createdAt: timestamp });
+      tx.create(adminDb.collection("auditLog").doc(), { action: "admin_registered", name, email: normalizedEmail, ip, timestamp });
     });
 
     return NextResponse.json({ success: true });
-  } catch {
-    return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
-  }
+  } catch (error) { return apiError(error); }
 }

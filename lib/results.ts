@@ -32,7 +32,7 @@ export function validateScores(value: unknown): ScoreRow[] {
 }
 
 export function rankResults(entries: { id: string; scores: unknown }[]): Map<string, number> {
-  const totals = entries.map(e => ({ id: e.id, total: validateScores(e.scores).reduce((sum, s) => sum + s.total, 0) }));
+  const totals = entries.map(e => ({ id: e.id, total: Math.round(validateScores(e.scores).reduce((sum, s) => sum + s.total, 0) * 100) / 100 }));
   const sorted = totals.map(t => t.total).sort((a, b) => b - a);
   return new Map(totals.map(t => [t.id, sorted.indexOf(t.total) + 1]));
 }

@@ -37,6 +37,8 @@ export async function POST(req: NextRequest) {
         return { result: r, student, id, ref: adminDb.collection("resultNotifications").doc(id) };
       });
       const existingJobs = await tx.getAll(...jobs.map(j => j.ref));
+      const relatedJobs = await Promise.all(jobs.map(j => tx.get(adminDb.collection("resultNotifications")
+        .where("studentId", "==", j.result.ref.parent.parent!.id))));
       let changed = 0;
       for (const result of cohort) {
         const id = result.ref.parent.parent!.id;
@@ -48,11 +50,19 @@ export async function POST(req: NextRequest) {
         }
       }
       jobs.forEach((j, i) => {
-        if (j.result.data()!.published !== true && !existingJobs[i].exists) {
+        for (const stale of relatedJobs[i].docs) {
+          const data = stale.data();
+          if (stale.id !== j.id && data.teacherId === session.uid && data.termKey === key && data.revision === (j.result.data()!.revision || 0) && ["pending", "failed", "reserved"].includes(data.status)) {
+            tx.update(stale.ref, { status: "cancelled", cancelledAt: timestamp });
+          }
+        }
+        if (!existingJobs[i].exists) {
           tx.create(j.ref, { status: "pending", email: j.student.parentEmail,
             studentName: j.student.name || [j.student.firstName, j.student.lastName].filter(Boolean).join(" "),
             studentId: j.result.ref.parent.parent!.id, teacherId: session.uid, termKey: key, revision: j.result.data()!.revision || 0, term, year, schoolName: settings.data()?.schoolName || "EduResults", createdAt: timestamp,
           });
+        } else if (existingJobs[i].data()!.status === "cancelled") {
+          tx.update(j.ref, { status: "pending", email: j.student.parentEmail, cancelledAt: null, createdAt: timestamp });
         }
       });
       if (changed) tx.create(adminDb.collection("auditLog").doc(), { action: "results_published", actorId: session.uid, teacherId: session.uid,
@@ -64,11 +74,11 @@ export async function POST(req: NextRequest) {
     // Publication is already committed. Mail/queue failures must never turn this into a failed publication response.
     const delivery = await deliverResultNotifications(publication.jobs).catch(error => {
       console.error("Notification queue unavailable after publication:", error);
-      return { notifiedEmails: [], failedEmails: [], mailerConfigured: Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD), notificationPending: true };
+      return { notifiedEmails: [], failedEmails: [], unconfirmedEmails: [], mailerConfigured: Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD), notificationPending: true };
     });
     return NextResponse.json({ success: true, published: publication.published, notified: delivery.notifiedEmails.length,
       failed: delivery.failedEmails.length, failedEmails: delivery.failedEmails, mailerConfigured: delivery.mailerConfigured,
-      notificationPending: "notificationPending" in delivery ? delivery.notificationPending : false,
+      unconfirmedEmails: delivery.unconfirmedEmails, notificationPending: delivery.notificationPending,
     });
   } catch (error) { return apiError(error); }
 }

@@ -31,7 +31,10 @@ interface Teacher {
   id: string;
   name: string;
   className: string;
+  authCleanupPending?: boolean;
 }
+
+const assignableTeachers = (teachers: Teacher[]) => teachers.filter(teacher => !teacher.authCleanupPending);
 
 export default function OrphanedPage() {
   usePageTitle("Orphaned Records");
@@ -52,7 +55,7 @@ export default function OrphanedPage() {
     const studentsData = await studentsRes.json();
     const teachersData = await teachersRes.json();
     setStudents(studentsData.students ?? []);
-    setTeachers(teachersData.teachers ?? []);
+    setTeachers(assignableTeachers(teachersData.teachers ?? []));
     setLoading(false);
   };
 
@@ -60,7 +63,7 @@ export default function OrphanedPage() {
     let active = true;
     Promise.all([fetch("/api/admin/orphaned"), fetch("/api/admin/teachers")])
       .then(async ([a, b]) => [await a.json(), await b.json()])
-      .then(([a, b]) => { if (active) { setStudents(a.students ?? []); setTeachers(b.teachers ?? []); } })
+      .then(([a, b]) => { if (active) { setStudents(a.students ?? []); setTeachers(assignableTeachers(b.teachers ?? [])); } })
       .catch(() => { if (active) showToast("Could not load records. Please refresh to retry.", "error"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };

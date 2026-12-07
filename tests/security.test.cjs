@@ -19,14 +19,14 @@ require.extensions['.ts'] = (module, filename) => {
   module._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, filename);
 };
 
-let records, identities, mails, tokens, sequence, failMail, failAudit, authUsers, failAuthDelete, failSessionDelete, failVerification, clientUser, signOutCount, resetCalls, failReset, failProfileRequest, fetchCalls, exportRows, exportWorkbook, exportFilename, pdfRows, pdfText, downloadedBlob, downloadedFilename, deniedClientPath;
+let records, identities, mails, tokens, sequence, failMail, failAudit, failNotificationReceipt, failNotificationQueue, authUsers, failAuthDelete, failSessionDelete, failVerification, clientUser, signOutCount, resetCalls, failReset, failProfileRequest, fetchCalls, exportRows, exportWorkbook, exportFilename, pdfRows, pdfText, downloadedBlob, downloadedFilename, deniedClientPath;
 let transactionQueue = Promise.resolve();
 function snapshot(ref) { return { id: ref.id, ref, exists: records.has(ref.path), data: () => records.get(ref.path) }; }
 class Ref {
   constructor(p) { this.path = p; this.id = p.split('/').at(-1); }
   get parent() { return new Query(this.path.split('/').slice(0, -1).join('/')); }
   collection(name) { return new Query(`${this.path}/${name}`); }
-  async get() { return snapshot(this); }
+  async get() { if (failNotificationQueue && this.path.startsWith('resultNotifications/') && records.has(this.path)) throw Error('notification store unavailable'); return snapshot(this); }
   async set(data, options) { records.set(this.path, options?.merge ? { ...records.get(this.path), ...data } : data); }
   async update(data) { assert(records.has(this.path), `Missing ${this.path}`); records.set(this.path, { ...records.get(this.path), ...data }); }
   async delete() { if (failSessionDelete && this.path.startsWith('adminSessions/')) throw Error('session store unavailable'); records.delete(this.path); }
@@ -35,6 +35,7 @@ class Query {
   constructor(p, group = false, filters = [], max = Infinity) { this.path = p; this.group = group; this.filters = filters; this.max = max; this.id = p.split('/').at(-1); }
   get parent() { const parts = this.path.split('/'); return parts.length > 1 ? new Ref(parts.slice(0, -1).join('/')) : null; }
   doc(id = `auto-${++sequence}`) { return new Ref(`${this.path}/${id}`); }
+  async add(data) { const ref = this.doc(); await ref.set(data); return ref; }
   where(field, op, value) { assert.equal(op, '=='); return new Query(this.path, this.group, [...this.filters, [field, value]], this.max); }
   limit(max) { return new Query(this.path, this.group, this.filters, max); }
   async get() {
@@ -50,7 +51,10 @@ function writer(transaction = false) {
     async getAll(...refs) { if (transaction) assert.equal(ops.length, 0); return Promise.all(refs.map(r => r.get())); },
     set(ref, data, options) { ops.push(() => ref.set(data, options)); },
     create(ref, data) { ops.push(() => { assert(!records.has(ref.path), `Duplicate ${ref.path}`); return ref.set(data); }); },
-    update(ref, data) { ops.push(() => ref.update(data)); },
+    update(ref, data) { ops.push(() => {
+      if (failNotificationReceipt && ref.path.startsWith('resultNotifications/') && data.status === 'sent') throw Error('notification receipt unavailable');
+      return ref.update(data);
+    }); },
     delete(ref) { ops.push(() => ref.delete()); },
     async commit() {
       const old = new Map(records);
@@ -133,7 +137,9 @@ Module._load = function(request, parent, isMain) {
 const { NextRequest } = require('next/server');
 const load = p => require(path.join(root, p));
 function request(body, cookie = 'teacher-token=teacher', method = 'POST') {
-  return new NextRequest('http://localhost/api/test', { method, headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const options = { method, headers: { cookie, 'content-type': 'application/json' } };
+  if (!['GET', 'HEAD'].includes(method)) options.body = JSON.stringify(body);
+  return new NextRequest('http://localhost/api/test', options);
 }
 const score = total => [{ subject: 'Maths', ca: Math.min(40, total), exam: Math.max(0, total - 40), total, grade: 'forged' }];
 const key = '2026-2027-First Term';
@@ -162,9 +168,10 @@ function seedClass() {
   records.set(`results/s2/terms/${key}`, { scores: score(90), published: false, teacherId: 't1', revision: 1 });
 }
 beforeEach(() => {
+  Object.defineProperty(global.navigator, 'locks', { configurable: true, value: { request: async (_, operation) => operation() } });
   records = new Map([['teachers/t1', { email: 'teacher@example.test', name: 'Teacher', className: 'JSS 1' }], ['parents/p1', { email: 'parent@example.test', name: 'Parent' }]]);
   identities = { teacher: { uid: 't1', email: 'teacher@example.test', email_verified: true }, parent: { uid: 'p1', email: 'parent@example.test', email_verified: true } };
-  mails = []; tokens = []; sequence = 0; failMail = false; failAudit = false;
+  mails = []; tokens = []; sequence = 0; failMail = false; failAudit = false; failNotificationReceipt = false; failNotificationQueue = false;
   authUsers = new Map(); failAuthDelete = false; failSessionDelete = false; failVerification = null; clientUser = null; signOutCount = 0; resetCalls = []; failReset = null; failProfileRequest = false; fetchCalls = [];
   exportRows = []; exportWorkbook = null; exportFilename = null; pdfRows = []; pdfText = []; downloadedBlob = null; downloadedFilename = null; deniedClientPath = null;
   global.document = { createElement: () => ({ click() { downloadedFilename = this.download; } }) };
@@ -297,6 +304,70 @@ test('queued emails are cancelled after the parent link changes', async () => {
   await load('lib/notifications.ts').deliverResultNotifications(ids);
   assert.equal(mails.length, 0); assert.equal(records.get(`resultNotifications/${ids[0]}`).status, 'cancelled');
 });
+test('terminal notification states survive a delayed former-guardian worker', async () => {
+  seedClass(); const route = load('app/api/publish-results/route.ts');
+  const body = { studentIds: ['s1'], term: 'First Term', year: '2026-2027' };
+  await route.POST(request(body));
+  const [jobPath] = [...records.keys()].filter(path => path.startsWith('resultNotifications/'));
+  const jobId = jobPath.split('/').at(-1);
+  records.get('teachers/t1/students/s1').parentEmail = 'second@example.test';
+  await load('lib/notifications.ts').deliverResultNotifications([jobId]);
+  assert.equal(records.get(jobPath).status, 'sent');
+  records.get(jobPath).status = 'sending';
+  const unresolved = await load('lib/notifications.ts').deliverResultNotifications([jobId]);
+  assert.equal(records.get(jobPath).status, 'sending');
+  assert.equal(unresolved.notificationPending, true);
+});
+test('republishing after a guardian change cancels the stale job and notifies the current guardian', async () => {
+  seedClass(); failMail = true; const route = load('app/api/publish-results/route.ts');
+  const body = { studentIds: ['s1'], term: 'First Term', year: '2026-2027' };
+  await route.POST(request(body));
+  const oldJob = [...records.keys()].find(p => p.startsWith('resultNotifications/'));
+  records.get('teachers/t1/students/s1').parentEmail = 'new@example.test';
+  failMail = false;
+  const response = await route.POST(request(body));
+  assert.equal(response.status, 200); assert.equal(mails.length, 1); assert.equal(mails[0].to, 'new@example.test');
+  assert.equal(records.get(oldJob).status, 'cancelled');
+  assert([...records.entries()].some(([path, value]) => path !== oldJob && path.startsWith('resultNotifications/') && value.email === 'new@example.test' && value.status === 'sent'));
+});
+test('SMTP success with an unconfirmed receipt is not reported failed or retried automatically', async () => {
+  seedClass(); failNotificationReceipt = true; const route = load('app/api/publish-results/route.ts');
+  const body = { studentIds: ['s1'], term: 'First Term', year: '2026-2027' };
+  const first = await route.POST(request(body)); const outcome = await first.json();
+  assert.equal(mails.length, 1); assert.equal(outcome.failed, 0); assert.equal(outcome.notificationPending, true); assert.deepEqual(outcome.unconfirmedEmails, ['parent@example.test']);
+  failNotificationReceipt = false;
+  const retry = await route.POST(request(body));
+  const retryOutcome = await retry.json();
+  assert.equal(mails.length, 1, 'an indeterminate SMTP receipt must require reconciliation rather than automatic duplicate delivery');
+  assert.equal(retryOutcome.notificationPending, true, 'an unresolved SMTP receipt must remain visible on later publication attempts');
+  assert.deepEqual(retryOutcome.unconfirmedEmails, ['parent@example.test']);
+});
+test('publication reports a queue outage as pending and the teacher UI treats it as a warning', async () => {
+  seedClass(); failNotificationQueue = true;
+  const response = await load('app/api/publish-results/route.ts').POST(request({ studentIds: ['s1'], term: 'First Term', year: '2026-2027' }));
+  const outcome = await response.json();
+  assert.equal(response.status, 200); assert.equal(outcome.notificationPending, true); assert.equal(outcome.failed, 0);
+  const page = fs.readFileSync(path.join(root, 'app/teacher/(protected)/results/page.tsx'), 'utf8');
+  const pendingBranch = page.indexOf('if (data.notificationPending)');
+  const successBranch = page.indexOf('if (data.mailerConfigured)');
+  assert(pendingBranch >= 0 && successBranch >= 0 && pendingBranch < successBranch);
+});
+test('restoring a former guardian reactivates only their definitively unsent notification', async () => {
+  seedClass(); failMail = true; const route = load('app/api/publish-results/route.ts');
+  const body = { studentIds: ['s1'], term: 'First Term', year: '2026-2027' };
+  await route.POST(request(body));
+  records.get('teachers/t1/students/s1').parentEmail = 'second@example.test';
+  await route.POST(request(body));
+  records.get('teachers/t1/students/s1').parentEmail = 'parent@example.test';
+  failMail = false;
+  const response = await route.POST(request(body));
+  assert.equal(response.status, 200);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, 'parent@example.test');
+  const jobs = [...records.values()].filter(value => value.studentId === 's1');
+  assert.equal(jobs.find(value => value.email === 'parent@example.test').status, 'sent');
+  assert.equal(jobs.find(value => value.email === 'second@example.test').status, 'cancelled');
+});
 test('publication refuses foreign students and an audit failure leaves results unpublished', async () => {
   seedClass(); const route = load('app/api/publish-results/route.ts');
   const body = { studentIds: ['s1'], term: 'First Term', year: '2026-2027' };
@@ -346,6 +417,26 @@ test('score validation rejects nonfinite, empty, duplicate and invalid ranges; t
   for (const rows of [[], [{ subject: 'Maths', ca: NaN, exam: 10 }], [{ subject: 'Maths', ca: 1, exam: Infinity }], [...score(40), ...score(40)]]) assert.throws(() => validateScores(rows));
   assert.equal(getGrade(39.99), 'F'); assert.equal(getGrade(40), 'E'); assert.equal(getGrade(80), 'A');
   assert.deepEqual([...rankResults([{ id: 'a', scores: score(90) }, { id: 'b', scores: score(90) }, { id: 'c', scores: score(40) }])], [['a', 1], ['b', 1], ['c', 3]]);
+  assert.deepEqual([...rankResults([
+    { id: 'fraction-a', scores: [{ subject: 'Maths', ca: 0.1, exam: 0 }, { subject: 'English', ca: 0.2, exam: 0 }] },
+    { id: 'fraction-b', scores: [{ subject: 'Maths', ca: 0.3, exam: 0 }, { subject: 'English', ca: 0, exam: 0 }] },
+  ])], [['fraction-a', 1], ['fraction-b', 1]]);
+});
+
+test('admin self-registration is unique and atomic with its audit entry', async () => {
+  const bcrypt = require('bcryptjs');
+  records.set('adminConfig/credentials', { accessKey: await bcrypt.hash('admin-access', 4) });
+  const route = load('app/api/admin/register/route.ts');
+  const body = { name: 'Admin', email: 'ADMIN@example.test', accessKey: 'admin-access', password: 'password1' };
+  const responses = await Promise.all([route.POST(request(body, '')), route.POST(request(body, ''))]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+  assert.equal([...records.entries()].filter(([path, value]) => path.startsWith('admins/') && value.email === 'admin@example.test').length, 1);
+  assert.equal([...records.values()].filter(value => value.action === 'admin_registered').length, 1);
+
+  records = new Map([['adminConfig/credentials', { accessKey: await bcrypt.hash('admin-access', 4) }]]);
+  failAudit = true;
+  const failed = await route.POST(request({ ...body, email: 'other@example.test' }, ''));
+  assert.equal(failed.status, 500); assert.equal([...records.keys()].filter(path => path.startsWith('admins/')).length, 0);
 });
 
 test('interrupted self-registration resumes with the same password without deleting or duplicating Auth', async () => {
@@ -415,6 +506,17 @@ test('removed parent identities cannot recreate a profile while Auth cleanup is 
   const response = await load('app/api/create-profile/route.ts').POST(request({ idToken: 'parent', role: 'parent', profileData: { name: 'Parent' } }, ''));
   assert.equal(response.status, 403); assert(!records.has('parents/p1'));
 });
+test('pending Authentication cleanup remains visible and retryable after the admin page reloads', async () => {
+  const hash = require('node:crypto').createHash('sha256').update('admin').digest('hex');
+  records.set(`adminSessions/${hash}`, { adminEmail: 'admin@example.test', expiresAt: new Date(Date.now() + 60000).toISOString() });
+  records.set('removedAccounts/pending-parent', { role: 'parent', name: 'Pending Parent', email: 'pending@example.test', authCleanupPending: true });
+  const response = await load('app/api/admin/parents/route.ts').GET(request({}, 'admin-token=admin', 'GET'));
+  const pending = (await response.json()).parents.find(parent => parent.id === 'pending-parent');
+  assert.equal(pending.authCleanupPending, true); assert.equal(pending.name, 'Pending Parent');
+  authUsers.set('pending-parent', { uid: 'pending-parent', email: 'pending@example.test' });
+  const retried = await load('app/api/admin/parents/route.ts').DELETE(request({ parentId: 'pending-parent' }, 'admin-token=admin', 'DELETE'));
+  assert.equal(retried.status, 200); assert.equal((await retried.json()).authCleanupPending, false); assert(!authUsers.has('pending-parent'));
+});
 test('parent and teacher report data agree on historical identity, grades and the published rank', async () => {
   seedClass(); const ref = `results/s1/terms/${key}`;
   records.set(ref, { ...records.get(ref), published: true, className: 'Historic Class', teacherName: 'Original Teacher', position: 5, totalStudents: 30 });
@@ -474,7 +576,7 @@ test('sensitive client data uses memory cache and logout clears protected querie
   assert(firebase.includes('memoryLocalCache()')); assert(firebase.includes('clearIndexedDbPersistence(db)')); assert(!firebase.includes('persistentLocalCache'));
   for (const source of [navbar, timeout, dashboard]) assert(source.includes('completeClientLogout'));
   assert(session.includes('queryClient.clear()'));
-  assert(session.includes('broadcastSessionEnd()'));
+  assert(session.includes('broadcastSessionEnd(logoutMarker)'));
   assert(session.includes('window.location.replace("/")'));
   assert(dashboard.includes('onClick={() => completeClientLogout(queryClient)}'));
   assert(navbar.includes('role === "admin" || Boolean(user)'));
@@ -514,6 +616,60 @@ test('client logout verifies the server response and persists a recoverable orig
     assert.equal(hasClientSessionEnded(), false, 'a confirmed new login may clear both markers');
   }
   finally { global.window = previousWindow; }
+});
+test('a delayed older logout cannot end a newer confirmed login', () => {
+  const { broadcastSessionEnd, clearClientSessionEnded, hasClientSessionEnded, markClientSessionEnded } = load('lib/clientSession.ts');
+  const sessionStorage = new Map(); const localStorage = new Map();
+  const storageApi = storage => ({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) });
+  const previousWindow = global.window;
+  global.window = { sessionStorage: storageApi(sessionStorage), localStorage: storageApi(localStorage) };
+  try {
+    const oldLogout = markClientSessionEnded();
+    clearClientSessionEnded();
+    assert.equal(broadcastSessionEnd(oldLogout), true);
+    assert.equal(hasClientSessionEnded(), false);
+  } finally { global.window = previousWindow; }
+});
+test('login and logout cookie mutations use one origin-wide browser lock', () => {
+  const clientSession = fs.readFileSync(path.join(root, 'lib/clientSession.ts'), 'utf8');
+  const logout = fs.readFileSync(path.join(root, 'lib/completeLogout.ts'), 'utf8');
+  const flows = fs.readFileSync(path.join(root, 'lib/authFlows.ts'), 'utf8');
+  const adminLogin = fs.readFileSync(path.join(root, 'app/admin/login/page.tsx'), 'utf8');
+  assert(clientSession.includes('navigator.locks.request("eduresults-session-mutation"'));
+  assert(logout.includes('withClientSessionMutation(revokeSession)'));
+  assert(flows.includes('withClientSessionMutation(async () =>'));
+  assert(adminLogin.includes('withClientSessionMutation(async () =>'));
+  assert(logout.indexOf('hideProtectedDocument()') < logout.indexOf('withClientSessionMutation(revokeSession)'));
+  assert(logout.includes('catch { await revokeSession(); }'));
+});
+test('a delayed logout event is ignored after a newer login clears its marker', () => {
+  const { clearClientSessionEnded, markClientSessionEnded, subscribeToSessionEnd } = load('lib/clientSession.ts');
+  const localStorage = new Map();
+  const storageApi = { getItem: key => localStorage.get(key) ?? null, setItem: (key, value) => localStorage.set(key, value), removeItem: key => localStorage.delete(key) };
+  let messageHandler; let ended = 0;
+  const previousWindow = global.window;
+  global.window = {
+    localStorage: storageApi,
+    BroadcastChannel: class { addEventListener(_, handler) { messageHandler = handler; } removeEventListener() {} close() {} },
+    addEventListener() {}, removeEventListener() {},
+  };
+  try {
+    const unsubscribe = subscribeToSessionEnd(() => ended++);
+    const oldMarker = markClientSessionEnded();
+    clearClientSessionEnded();
+    messageHandler({ data: oldMarker });
+    assert.equal(ended, 0);
+    const currentMarker = markClientSessionEnded();
+    messageHandler({ data: currentMarker });
+    assert.equal(ended, 1);
+    unsubscribe();
+  } finally { global.window = previousWindow; }
+});
+test('teacher profiles are readable only by their owning teacher identity', () => {
+  const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+  const parentReport = fs.readFileSync(path.join(root, 'lib/reportClient.ts'), 'utf8');
+  assert(rules.includes('allow get: if teacher(id);'));
+  assert(!parentReport.includes('getDoc(doc(db, "teachers", result.teacherId))'));
 });
 test('protected history restoration fails closed and revalidates the exact principal', async () => {
   const { isProtectedSessionCurrent, shouldRevalidateRestoredPage } = load('lib/protectedHistory.ts');

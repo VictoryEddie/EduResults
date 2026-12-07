@@ -1,25 +1,37 @@
 const SESSION_END_CHANNEL = "eduresults-session-ended";
 const SESSION_CHANGE_CHANNEL = "eduresults-session-changed";
 const SESSION_ENDED_KEY = "eduresults-session-ended-locally";
+let activeSessionEndMarker: string | null = null;
+
+export async function withClientSessionMutation<T>(operation: () => Promise<T>): Promise<T> {
+  if (typeof navigator === "undefined" || typeof document === "undefined") return operation();
+  if (!navigator.locks) throw new Error("This browser cannot safely coordinate sign-in across tabs. Close other tabs or use a current browser, then try again.");
+  return navigator.locks.request("eduresults-session-mutation", operation);
+}
 
 export function markClientSessionEnded() {
-  if (typeof window === "undefined") return;
-  try { window.sessionStorage.setItem(SESSION_ENDED_KEY, "1"); } catch { /* Server validation remains authoritative. */ }
-  try { window.localStorage.setItem(SESSION_ENDED_KEY, "1"); } catch { /* Keep the per-tab marker when shared storage is unavailable. */ }
+  const marker = `${Date.now()}:${Math.random()}`;
+  activeSessionEndMarker = marker;
+  if (typeof window === "undefined") return marker;
+  try { window.sessionStorage.setItem(SESSION_ENDED_KEY, marker); } catch { /* Server validation remains authoritative. */ }
+  try { window.localStorage.setItem(SESSION_ENDED_KEY, marker); } catch { /* Keep the per-tab marker when shared storage is unavailable. */ }
+  return marker;
 }
 
 export function clearClientSessionEnded() {
+  activeSessionEndMarker = null;
   if (typeof window === "undefined") return;
   try { window.sessionStorage.removeItem(SESSION_ENDED_KEY); } catch { /* Server validation remains authoritative. */ }
   try { window.localStorage.removeItem(SESSION_ENDED_KEY); } catch { /* A successful login still has an authoritative server session. */ }
 }
 
 export function hasClientSessionEnded() {
+  if (activeSessionEndMarker) return true;
   if (typeof window === "undefined") return false;
   try {
-    if (window.sessionStorage.getItem(SESSION_ENDED_KEY) === "1") return true;
+    if (window.sessionStorage.getItem(SESSION_ENDED_KEY)) return true;
   } catch { /* Check the origin-wide fallback below. */ }
-  try { return window.localStorage.getItem(SESSION_ENDED_KEY) === "1"; } catch { return false; }
+  try { return Boolean(window.localStorage.getItem(SESSION_ENDED_KEY)); } catch { return false; }
 }
 
 export function hideProtectedDocument() {
@@ -47,14 +59,15 @@ export async function deleteServerSession(maxAttempts = 3): Promise<boolean> {
   throw lastError instanceof Error ? lastError : new Error("The server did not confirm logout.");
 }
 
-export function broadcastSessionEnd(): boolean {
+export function broadcastSessionEnd(marker?: string): boolean {
   if (typeof window === "undefined") return false;
-  markClientSessionEnded();
+  const currentMarker = marker ?? markClientSessionEnded();
+  if (marker && activeSessionEndMarker !== currentMarker) return true;
   let delivered = false;
   try {
     if ("BroadcastChannel" in window) {
       const channel = new window.BroadcastChannel(SESSION_END_CHANNEL);
-      channel.postMessage("ended");
+      channel.postMessage(currentMarker);
       channel.close();
       delivered = true;
     }
@@ -62,7 +75,7 @@ export function broadcastSessionEnd(): boolean {
     // The storage event fallback may still reach other tabs.
   }
   try {
-    window.localStorage.setItem(SESSION_END_CHANNEL, String(Date.now()));
+    window.localStorage.setItem(SESSION_END_CHANNEL, currentMarker);
     window.localStorage.removeItem(SESSION_END_CHANNEL);
     delivered = true;
   } catch {
@@ -89,9 +102,13 @@ export function broadcastSessionChange() {
 export function subscribeToSessionEnd(onSessionEnd: () => void) {
   if (typeof window === "undefined") return () => {};
   let channel: BroadcastChannel | null = null;
-  const onMessage = () => onSessionEnd();
+  const isCurrentEnd = (marker: unknown) => {
+    if (typeof marker !== "string") return false;
+    try { return window.localStorage.getItem(SESSION_ENDED_KEY) === marker; } catch { return activeSessionEndMarker === marker; }
+  };
+  const onMessage = (event: MessageEvent) => { if (isCurrentEnd(event.data)) onSessionEnd(); };
   const onStorage = (event: StorageEvent) => {
-    if (event.key === SESSION_END_CHANNEL && event.newValue) onSessionEnd();
+    if (event.key === SESSION_END_CHANNEL && isCurrentEnd(event.newValue)) onSessionEnd();
   };
   try {
     if ("BroadcastChannel" in window) {

@@ -2,7 +2,7 @@ import { withAuthTransition } from "./authTransition";
 import { createUserWithEmailAndPassword, getIdToken, sendEmailVerification, sendPasswordResetEmail, signInWithCustomToken, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { apiMutation } from "./apiClient";
 import { auth } from "./firebase";
-import { broadcastSessionChange, clearClientSessionEnded } from "./clientSession";
+import { broadcastSessionChange, clearClientSessionEnded, withClientSessionMutation } from "./clientSession";
 import { emailField, PortalRole } from "./policies";
 
 function code(error: unknown) { return (error as { code?: string })?.code; }
@@ -26,24 +26,26 @@ async function registerAccountInternal(role: PortalRole, email: string, password
 }
 
 async function loginAccountInternal(role: PortalRole, email: string, password: string) {
-  await apiMutation("/api/session", "DELETE", {});
-  broadcastSessionChange();
-  let sessionCreated = false;
-  try {
-    const { user } = await signInWithEmailAndPassword(auth, emailField(email), password);
-    if (!user.emailVerified) {
-      let message = "Please verify your email before signing in. A verification link has been sent to your inbox.";
-      try { await sendEmailVerification(user); }
-      catch (error) { message = code(error) === "auth/too-many-requests" ? "A verification email was recently requested. Check your inbox and spam folder, then try signing in again." : "Your email is not verified. The verification email could not be sent; please try signing in again later."; }
-      throw new Error(message);
-    }
-    await apiMutation("/api/session", "POST", { idToken: await getIdToken(user, true), role });
-    clearClientSessionEnded();
+  await withClientSessionMutation(async () => {
+    await apiMutation("/api/session", "DELETE", {});
     broadcastSessionChange();
-    sessionCreated = true;
-  } finally {
-    if (!sessionCreated) await signOut(auth);
-  }
+    let sessionCreated = false;
+    try {
+      const { user } = await signInWithEmailAndPassword(auth, emailField(email), password);
+      if (!user.emailVerified) {
+        let message = "Please verify your email before signing in. A verification link has been sent to your inbox.";
+        try { await sendEmailVerification(user); }
+        catch (error) { message = code(error) === "auth/too-many-requests" ? "A verification email was recently requested. Check your inbox and spam folder, then try signing in again." : "Your email is not verified. The verification email could not be sent; please try signing in again later."; }
+        throw new Error(message);
+      }
+      await apiMutation("/api/session", "POST", { idToken: await getIdToken(user, true), role });
+      clearClientSessionEnded();
+      broadcastSessionChange();
+      sessionCreated = true;
+    } finally {
+      if (!sessionCreated) await signOut(auth);
+    }
+  });
 }
 
 export async function requestPasswordReset(email: string) {
@@ -63,7 +65,7 @@ export function loginAccount(...args: Parameters<typeof loginAccountInternal>) {
 }
 
 export function loginDemoAccount(role: PortalRole, email: string) {
-  return withAuthTransition(async () => {
+  return withAuthTransition(() => withClientSessionMutation(async () => {
     let sessionCreated = false;
     try {
       await apiMutation("/api/session", "DELETE", {});
@@ -77,5 +79,5 @@ export function loginDemoAccount(role: PortalRole, email: string) {
     } finally {
       if (!sessionCreated) await signOut(auth);
     }
-  });
+  }));
 }

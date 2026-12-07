@@ -335,7 +335,12 @@ export default function ResultsPage() {
       const data = await res.json();
       if (res.ok) {
         let message = `Results published for ${data.published} students.`;
-        if (data.mailerConfigured) {
+        if (data.notificationPending) {
+          message += data.unconfirmedEmails?.length
+            ? ` Email delivery status is unresolved for ${data.unconfirmedEmails.length} recipient(s). Contact an administrator before retrying.`
+            : " Email notification processing is pending. Contact an administrator before retrying.";
+          showToast(message, "warning");
+        } else if (data.mailerConfigured) {
           message += ` ${data.notified} parent(s) notified.`;
           if (data.failed > 0) {
             message += ` Failed to notify: ${data.failedEmails.join(", ")}`;

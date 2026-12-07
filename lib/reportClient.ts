@@ -30,12 +30,7 @@ export async function loadParentReport(studentId: string, key: string) {
     if (!owner) return null;
     const student = await getDoc(doc(db, "teachers", owner, "students", studentId));
     if (!student.exists()) return null;
-    let teacherName = result.teacherName || "";
-    if (!teacherName && result.teacherId) {
-      const teacher = await getDoc(doc(db, "teachers", result.teacherId));
-      teacherName = teacher.data()?.name || "";
-    }
-    return buildReport(studentId, key, result, student.data(), { teacherName });
+    return buildReport(studentId, key, result, student.data(), { teacherName: "" });
   } catch (error) {
     // Missing, draft, and unrelated records share one safe empty state. Do not
     // retry a permission denial as if it were a transient network failure.

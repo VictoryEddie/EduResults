@@ -24,7 +24,7 @@ service cloud.firestore {
       allow write, list: if false;
     }
     match /teachers/{id} {
-      allow get: if signedIn() && (verified() || demo());
+      allow get: if teacher(id);
       allow write, list: if false;
       match /students/{studentId} {
         allow read: if teacher(id) || linkedParent(resource.data);

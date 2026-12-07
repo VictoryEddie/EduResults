@@ -1,4 +1,4 @@
-import { broadcastSessionEnd, deleteServerSession, hideProtectedDocument, markClientSessionEnded } from "@/lib/clientSession";
+import { broadcastSessionEnd, deleteServerSession, hideProtectedDocument, markClientSessionEnded, withClientSessionMutation } from "@/lib/clientSession";
 import { auth } from "@/lib/firebase";
 import { signOut } from "firebase/auth";
 
@@ -8,16 +8,20 @@ export async function completeClientLogout(
   queryClient: ClearableQueryCache,
   reason: "manual" | "expired" = "manual",
 ) {
-  markClientSessionEnded();
+  const logoutMarker = markClientSessionEnded();
   hideProtectedDocument();
+  try { queryClient.clear(); } catch { /* Navigation still removes protected UI. */ }
   let firebaseSignedOut = true;
   let serverConfirmed = false;
   let adminSessionRevoked = false;
-  try { await signOut(auth); } catch { firebaseSignedOut = false; }
-  try { adminSessionRevoked = await deleteServerSession(); serverConfirmed = true; }
-  catch { serverConfirmed = false; }
-  try { queryClient.clear(); } catch { /* Navigation still removes protected UI. */ }
-  const otherTabsNotified = broadcastSessionEnd();
+  const revokeSession = async () => {
+    try { await signOut(auth); } catch { firebaseSignedOut = false; }
+    try { adminSessionRevoked = await deleteServerSession(); serverConfirmed = true; }
+    catch { serverConfirmed = false; }
+  };
+  try { await withClientSessionMutation(revokeSession); }
+  catch { await revokeSession(); }
+  const otherTabsNotified = broadcastSessionEnd(logoutMarker);
   const subject = reason === "expired" ? "Your session expired" : "Sign out";
   try {
     if (!firebaseSignedOut || !serverConfirmed) window.alert(`${subject}, but server logout could not be fully confirmed. Clear this site's browser data before handing over a shared device, then contact the site operator if immediate revocation is required.`);

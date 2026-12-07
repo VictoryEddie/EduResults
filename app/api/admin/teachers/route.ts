@@ -1,4 +1,4 @@
-import { createManagedAccount, removeManagedAccount } from "@/lib/accountManagement";
+import { createManagedAccount, listPendingAccountCleanup, removeManagedAccount } from "@/lib/accountManagement";
 import { apiError } from "@/lib/apiErrors";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { RequestError } from "@/lib/policies";
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorised." }, { status: 401 });
 
   try {
-    const snap = await adminDb.collection("teachers").get();
+    const [snap, pendingCleanup] = await Promise.all([adminDb.collection("teachers").get(), listPendingAccountCleanup("teacher")]);
     const teachers = await Promise.all(
       snap.docs.map(async (doc) => {
         const teacherRef = adminDb.collection("teachers").doc(doc.id);
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
         };
       }),
     );
-    return NextResponse.json({ teachers });
+    return NextResponse.json({ teachers: [...teachers, ...pendingCleanup] });
   } catch {
     return NextResponse.json(
       { error: "Failed to load teachers." },

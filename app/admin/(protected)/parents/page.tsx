@@ -25,6 +25,7 @@ interface Parent {
   name: string;
   email: string;
   childCount: number;
+  authCleanupPending?: boolean;
 }
 
 export default function AdminParentsPage() {
@@ -68,7 +69,12 @@ export default function AdminParentsPage() {
       });
       if (res.ok) {
         const outcome = await res.json();
-        if (outcome.authCleanupPending) { showToast("Access removed. Authentication cleanup is pending. Press Delete again to retry cleanup.", "warning"); return; }
+        if (outcome.authCleanupPending) {
+          showToast("Access is removed. Authentication cleanup remains available in this list for retry.", "warning");
+          setDeleteTarget(null);
+          fetchParents();
+          return;
+        }
         showToast(`${deleteTarget.name}'s account has been removed.`, "success");
         setDeleteTarget(null);
         fetchParents();
@@ -231,6 +237,7 @@ export default function AdminParentsPage() {
                               <p className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
                                 <Mail className="w-3 h-3" /> {parent.email}
                               </p>
+                              {parent.authCleanupPending && <p className="text-[10px] font-bold text-amber-600">Authentication cleanup pending</p>}
                             </div>
                           </div>
                         </td>
@@ -243,7 +250,7 @@ export default function AdminParentsPage() {
                           <div className="flex justify-end transition-opacity">
                             <button
                               onClick={() => setDeleteTarget(parent)}
-                              title="Remove Account"
+                              title={parent.authCleanupPending ? "Retry Authentication Cleanup" : "Remove Account"}
                               className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                             >
                               <Trash2 className="w-5 h-5" />
@@ -275,22 +282,23 @@ export default function AdminParentsPage() {
       <Modal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        title="Remove Parent Account"
+        title={deleteTarget?.authCleanupPending ? "Retry Authentication Cleanup" : "Remove Parent Account"}
       >
         <div className="p-2">
           <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mb-6 mx-auto">
             <Trash2 className="w-8 h-8" />
           </div>
           <p className="text-slate-600 text-center mb-8 font-medium leading-relaxed">
-            Are you sure you want to remove{" "}
+            {deleteTarget?.authCleanupPending ? "Retry deleting the remaining Authentication identity for " : "Are you sure you want to remove "}
             <span className="font-black text-slate-900">
               {deleteTarget?.name}
             </span>
-            ? Their login account will be deleted, but{" "}
+            {deleteTarget?.authCleanupPending ? "? Database access is already removed." : "? Their login account will be deleted, but "}
+            {!deleteTarget?.authCleanupPending && <>
             <span className="text-indigo-600 font-bold text-[10px] uppercase tracking-wider">
               student records
             </span>{" "}
-            will remain intact.
+            will remain intact.</>}
           </p>
           <div className="flex gap-3">
             <button
@@ -298,7 +306,7 @@ export default function AdminParentsPage() {
               onClick={handleDelete}
               className="flex-1 bg-rose-600 text-white py-4 rounded-2xl font-black hover:bg-rose-700 transition-all shadow-lg shadow-rose-200"
             >
-              {saving ? "Processing..." : "Confirm Removal"}
+              {saving ? "Processing..." : deleteTarget?.authCleanupPending ? "Retry Cleanup" : "Confirm Removal"}
             </button>
             <button
               onClick={() => setDeleteTarget(null)}

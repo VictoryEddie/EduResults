@@ -54,6 +54,15 @@ export async function createManagedAccount(role: PortalRole, input: AccountInput
   return { success: true, uid, resumed };
 }
 
+export async function listPendingAccountCleanup(role: PortalRole) {
+  const snapshot = await adminDb.collection("removedAccounts").where("role", "==", role).get();
+  return snapshot.docs.filter(doc => doc.data().authCleanupPending === true).map(doc => {
+    const data = doc.data();
+    return { id: doc.id, name: data.name || data.email || "Removed account", email: data.email || "", className: data.className || "",
+      studentCount: 0, childCount: 0, authCleanupPending: true };
+  });
+}
+
 export async function removeManagedAccount(role: PortalRole, input: unknown, actorEmail: string) {
   const uid = documentId(input);
   const ref = adminDb.collection(role === "teacher" ? "teachers" : "parents").doc(uid);
@@ -79,7 +88,7 @@ export async function removeManagedAccount(role: PortalRole, input: unknown, act
       tx.set(adminDb.collection("orphanedTeachers").doc(uid), { ...data, orphanedAt: timestamp });
     }
     if (classRef && assignment?.data()?.teacherId === uid) tx.delete(classRef);
-    tx.set(removedRef, { role, email: data.email, removedAt: timestamp, authCleanupPending: true });
+    tx.set(removedRef, { role, name: data.name, email: data.email, ...(role === "teacher" ? { className: data.className || "" } : {}), removedAt: timestamp, authCleanupPending: true });
     tx.delete(ref);
     tx.create(adminDb.collection("auditLog").doc(), { action: `${role}_removed`, actorEmail, targetId: uid, targetName: data.name, targetEmail: data.email, ...(students ? { studentsOrphaned: students.size } : {}), timestamp });
   });
