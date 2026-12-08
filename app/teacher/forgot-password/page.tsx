@@ -1,13 +1,12 @@
 "use client";
+import AnimatedButton from "@/components/AnimatedButton";
+import ErrorMessage from "@/components/ErrorMessage";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { getAuthError } from "@/lib/authErrors";
+import { requestPasswordReset } from "@/lib/authFlows";
+import { motion } from "framer-motion";
 import Link from "next/link";
 import { useState } from "react";
-import { sendPasswordResetEmail } from "firebase/auth";
-import { motion } from "framer-motion";
-import { auth } from "@/lib/firebase";
-import { getAuthError } from "@/lib/authErrors";
-import ErrorMessage from "@/components/ErrorMessage";
-import AnimatedButton from "@/components/AnimatedButton";
-import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function TeacherForgotPassword() {
   usePageTitle("Reset Password");
@@ -21,7 +20,7 @@ export default function TeacherForgotPassword() {
     setError(null);
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, email);
+      await requestPasswordReset(email);
       setSent(true);
     } catch (err: unknown) {
       const code = (err as { code?: string }).code ?? "";
@@ -44,8 +43,8 @@ export default function TeacherForgotPassword() {
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
             className="border border-gray-200 rounded-xl p-8 text-center space-y-4">
             <div className="text-4xl">📧</div>
-            <p className="text-[#1B2B4B] font-medium">Reset link sent!</p>
-            <p className="text-sm text-gray-500">Check your email for instructions to reset your password.</p>
+            <p className="text-[#1B2B4B] font-medium">Check your inbox</p>
+            <p className="text-sm text-gray-500">If an account exists for this email, you will receive instructions to reset your password.</p>
             <Link href="/teacher/login" className="block text-sm text-[#1B2B4B] font-medium hover:text-[#F59E0B]">Back to Sign In</Link>
           </motion.div>
         ) : (

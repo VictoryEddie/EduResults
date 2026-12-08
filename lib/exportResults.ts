@@ -1,3 +1,6 @@
+import { summarizeScores } from "./reportData";
+import { validateScores } from "./results";
+
 interface ScoreRow {
   subject: string;
   ca: number;
@@ -24,6 +27,7 @@ export interface ExportData {
 export type ExportFormat = "csv" | "xlsx" | "pdf";
 
 export async function exportResult(data: ExportData, format: ExportFormat) {
+  data = { ...data, scores: validateScores(data.scores) };
   const filename = `${data.studentName}-${data.term}-${data.year}`;
 
   if (format === "csv") {
@@ -157,8 +161,7 @@ export async function exportResult(data: ExportData, format: ExportFormat) {
     doc.text(data.teacherName, 50, startY + 24);
 
     // Calculate total score and average
-    const totalObtained = data.scores.reduce((sum, s) => sum + s.total, 0);
-    const average = data.scores.length > 0 ? (totalObtained / data.scores.length).toFixed(1) : "0.0";
+    const average = summarizeScores(data.scores).average;
 
     doc.setFont("helvetica", "bold");
     doc.text("Average:", 120, startY + 24);
@@ -188,7 +191,7 @@ export async function exportResult(data: ExportData, format: ExportFormat) {
       },
     });
 
-    const finalY = (doc as any).lastAutoTable.finalY + 15;
+    const finalY = (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 15;
 
     // Remarks Section
     doc.setFontSize(10);
@@ -245,6 +248,7 @@ export async function exportResult(data: ExportData, format: ExportFormat) {
  */
 export async function exportClassResults(dataList: ExportData[], format: ExportFormat) {
   if (dataList.length === 0) return;
+  dataList = dataList.map(data => ({ ...data, scores: validateScores(data.scores) }));
   const first = dataList[0];
   const filename = `Class-Results-${first.className}-${first.term}-${first.year}`;
 
@@ -355,8 +359,9 @@ function downloadBlob(blob: Blob, filename: string) {
 
 /* Wraps a CSV cell value in quotes and escapes internal quotes */
 function csvCell(value: string | number): string {
-  const str = String(value);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+  const raw = String(value);
+  const str = typeof value === "string" && /^[=+@\-\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;

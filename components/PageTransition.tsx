@@ -1,5 +1,5 @@
 "use client";
-import { motion, easeOut } from "framer-motion";
+import { easeOut, motion } from "framer-motion";
 
 export default function PageTransition({
   children,

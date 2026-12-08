@@ -1,11 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
 import { verifySession } from "@/lib/verifySession";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await verifySession(req);
+    const session = await verifySession(req, "parent");
     if (!session) return NextResponse.json({ error: "Unauthorised." }, { status: 401 });
 
     const ip = getIP(req);
@@ -18,13 +18,13 @@ export async function POST(req: NextRequest) {
        We look up the parent's email from their Firestore profile using their uid. */
     const parentDoc = await adminDb.collection("parents").doc(session.uid).get();
     if (!parentDoc.exists) return NextResponse.json({ error: "Parent profile not found." }, { status: 404 });
-    const email = parentDoc.data()!.email;
+    const email = session.email!;
 
     const children: { id: string; name: string; className: string; teacherName: string }[] = [];
     const studentsSnap = await adminDb.collectionGroup("students")
       .where("parentEmail", "==", email.toLowerCase())
       .get();
-    
+
     const teacherCache = new Map<string, FirebaseFirestore.DocumentData>();
 
     for (const studentDoc of studentsSnap.docs) {
@@ -41,11 +41,11 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const studentName = studentData.name 
-        ? studentData.name 
-        : `${studentData.firstName || ""} ${studentData.lastName || ""}`.trim() 
+      const studentName = studentData.name
+        ? studentData.name
+        : `${studentData.firstName || ""} ${studentData.lastName || ""}`.trim()
         || "Unknown Student";
-      
+
       children.push({
         id: studentDoc.id,
         name: studentName,

@@ -1,89 +1,58 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // --- HELPERS ---
-    
-    function isSignedIn() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function demo() {
+      return request.auth.token.get('demo', false) == true ||
+        request.auth.token.get('email', '').lower() in [
+          'adewale.okafor@eduresults.com', 'fatima.abdullahi@eduresults.com', 'chidera.nwankwo@eduresults.com',
+          'babatunde.adebayo@demo.com', 'oluwaseun.balogun@demo.com', 'mubarak.omoregie@demo.com'
+        ];
     }
-
-    // --- RULES ---
-
-    // Access keys — only allow individual lookups, prevent listing the whole collection
-    match /accessKeys/{key} {
-      allow get: if false;
-      allow list: if false;
+    function verified() { return signedIn() && request.auth.token.get('email_verified', false) == true; }
+    function teacher(id) {
+      return signedIn() && request.auth.uid == id && (verified() || demo()) &&
+        exists(/databases/$(database)/documents/teachers/$(id));
+    }
+    function linkedParent(student) {
+      return signedIn() && (verified() || demo()) &&
+        exists(/databases/$(database)/documents/parents/$(request.auth.uid)) &&
+        student.get('parentEmail', '') == request.auth.token.get('email', '').lower();
+    }
+    match /parents/{id} {
+      allow get: if signedIn() && request.auth.uid == id;
+      allow write, list: if false;
+    }
+    match /teachers/{id} {
+      allow get: if teacher(id);
+      allow write, list: if false;
+      match /students/{studentId} {
+        allow read: if teacher(id) || linkedParent(resource.data);
+        // Student identity, parent links, and archival are server-owned.
+        allow write: if false;
+      }
+      match /subjects/{term} {
+        allow read: if teacher(id);
+        allow create, update: if teacher(id) && !demo() &&
+          get(/databases/$(database)/documents/teachers/$(id)).data.get('isDemo', false) == false &&
+          request.resource.data.keys().hasOnly(['list']) &&
+          request.resource.data.list is list && request.resource.data.list.size() <= 50;
+        allow delete: if false;
+      }
+    }
+    match /results/{studentId}/terms/{term} {
+      function owner() { return resource.data.get('ownerTeacherId', resource.data.get('teacherId', '')); }
+      function parentCanRead() {
+        return resource.data.get('published', false) == true && owner() != '' &&
+          exists(/databases/$(database)/documents/teachers/$(owner())/students/$(studentId)) &&
+          linkedParent(get(/databases/$(database)/documents/teachers/$(owner())/students/$(studentId)).data);
+      }
+      allow read: if signedIn() && (
+        (teacher(request.auth.uid) && exists(/databases/$(database)/documents/teachers/$(request.auth.uid)/students/$(studentId))) || parentCanRead()
+      );
+      // Scores, totals, publication and ranking are validated by server endpoints.
       allow write: if false;
     }
-
-    // Parents — profile management
-    match /parents/{parentId} {
-      allow get: if isSignedIn() && request.auth.uid == parentId;
-      allow list: if false;
-      allow create, update: if isSignedIn() && request.auth.uid == parentId;
-      allow delete: if false;
-    }
-
-    // Teachers — profile and student management
-    match /teachers/{teacherId} {
-      allow get: if isSignedIn();
-      allow list: if false; 
-      allow create, update: if isSignedIn() && request.auth.uid == teacherId;
-      allow delete: if false;
-
-      // Deny all client-side access to private config (only managed via Admin SDK)
-      match /private/{document=**} {
-        allow read, write: if false;
-      }
-
-      // Student list under a teacher
-      match /students/{studentId} {
-        allow read, write: if isSignedIn() && request.auth.uid == teacherId;
-        
-        // Allow parents to read their linked student's basic info
-        allow read: if isSignedIn() && 
-          exists(/databases/$(database)/documents/parents/$(request.auth.uid)) &&
-          resource.data.get('parentEmail', '') == get(/databases/$(database)/documents/parents/$(request.auth.uid)).data.email;
-      }
-
-      // Subject management for results
-      match /subjects/{term} {
-        allow read, write: if isSignedIn() && request.auth.uid == teacherId;
-      }
-    }
-
-    // Results — the core of the portal
-    match /results/{studentId}/terms/{term} {
-      // Write: Only the teacher who owns the student can write results
-      allow write: if isSignedIn() && 
-        exists(/databases/$(database)/documents/teachers/$(request.auth.uid)/students/$(studentId));
-
-      // Read: 
-      allow read: if isSignedIn() && (
-        // Teacher check: Teacher who owns the student
-        exists(/databases/$(database)/documents/teachers/$(request.auth.uid)/students/$(studentId)) ||
-        // Parent check: Parent linked to the student
-        (
-          exists(/databases/$(database)/documents/parents/$(request.auth.uid)) &&
-          (
-            // Primary: Check if parent email is stored directly in result
-            (resource.data.get('parentEmail', '') == get(/databases/$(database)/documents/parents/$(request.auth.uid)).data.email) ||
-            // Fallback: Look up via teacher's student document
-            (
-              resource.data.get('teacherId', '') != '' && 
-              exists(/databases/$(database)/documents/teachers/$(resource.data.teacherId)/students/$(studentId)) &&
-              get(/databases/$(database)/documents/teachers/$(resource.data.teacherId)/students/$(studentId)).data.parentEmail == get(/databases/$(database)/documents/parents/$(request.auth.uid)).data.email
-            )
-          )
-        )
-      );
-    }
-
-    // Deny all other collections by default (admins, auditLog, orphaned collections)
-    // These are managed exclusively via the Admin SDK in server-side API routes
-    match /{path=**} {
-      allow read, write: if false;
-    }
+    match /{path=**} { allow read, write: if false; }
   }
 }

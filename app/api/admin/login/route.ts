@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
+import { isDemoAdmin } from "@/lib/policies";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
 import bcrypt from "bcryptjs";
 import crypto, { randomBytes } from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   const ip = getIP(req);
@@ -46,6 +47,8 @@ export async function POST(req: NextRequest) {
     }
 
     const adminData = snap.docs[0].data();
+    const isDemo = Boolean(adminData.isDemo || isDemoAdmin(email));
+    if (isDemo && process.env.ENABLE_DEMO_LOGIN !== "true") return NextResponse.json({ error: "Demo login is disabled." }, { status: 403 });
     const passwordMatch = await bcrypt.compare(password, adminData.password);
     if (!passwordMatch) {
       /* Log failed login attempt (wrong password) */
@@ -69,6 +72,7 @@ export async function POST(req: NextRequest) {
 
     await adminDb.collection("adminSessions").doc(hashedToken).set({
       adminEmail: email.toLowerCase(),
+      isDemo,
       startedAt: new Date().toISOString(),
       expiresAt: expiresAt.toISOString(),
       ip,
@@ -82,6 +86,8 @@ export async function POST(req: NextRequest) {
     });
 
     const response = NextResponse.json({ success: true });
+    response.cookies.set("teacher-token", "", { maxAge: 0, path: "/" });
+    response.cookies.set("parent-token", "", { maxAge: 0, path: "/" });
     response.cookies.set("admin-token", secureToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",

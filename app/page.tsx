@@ -1,9 +1,9 @@
 "use client";
 
-import { motion, easeOut } from "framer-motion";
-import Link from "next/link";
-import { UserCog, BookOpen, Users } from "lucide-react";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { easeOut, motion } from "framer-motion";
+import { BookOpen, UserCog, Users } from "lucide-react";
+import Link from "next/link";
 
 export default function Home() {
   const { settings } = useSchoolSettings();
@@ -22,7 +22,7 @@ export default function Home() {
     visible: {
       y: 0,
       opacity: 1,
-      transition: { type: "spring", stiffness: 100 } as any,
+      transition: { type: "spring", stiffness: 100 } as const,
     },
   };
 
@@ -134,7 +134,7 @@ export default function Home() {
                 Parent Login
               </h2>
               <p className="text-slate-500 text-sm leading-relaxed">
-                View your child's academic progress, attendance, and exam
+                View your child&apos;s academic progress, attendance, and exam
                 results.
               </p>
             </motion.div>

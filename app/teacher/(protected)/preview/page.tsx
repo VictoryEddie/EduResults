@@ -1,41 +1,39 @@
 "use client";
-import Navbar from "@/components/Navbar";
+import Breadcrumbs from "@/components/Breadcrumbs";
 import ErrorMessage from "@/components/ErrorMessage";
-import AnimatedButton from "@/components/AnimatedButton";
+import Navbar from "@/components/Navbar";
 import PageTransition from "@/components/PageTransition";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  collection,
-  getDocs,
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
-} from "firebase/firestore";
-import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
-import { getFirestoreError } from "@/lib/firestoreErrors";
-import type { ExportFormat, ExportData } from "@/lib/exportResults";
-import { ACADEMIC_YEARS } from "@/lib/academicYears";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
-import Breadcrumbs from "@/components/Breadcrumbs";
+import { ACADEMIC_YEARS } from "@/lib/academicYears";
+import { apiMutation } from "@/lib/apiClient";
+import type { ExportFormat } from "@/lib/exportResults";
+import { db } from "@/lib/firebase";
+import { loadTeacherReports } from "@/lib/reportClient";
+import type { ReportData } from "@/lib/reportData";
+import { getGrade } from "@/lib/results";
 import {
-  Eye,
-  Calendar,
+  collection,
+  getDocs
+} from "firebase/firestore";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertCircle,
   BookOpen,
-  User,
+  Calendar,
+  Check,
   Download,
+  Edit3,
+  Eye,
   FileJson,
   FileSpreadsheet,
   Printer,
-  Edit3,
-  Check,
-  AlertCircle,
   Search,
+  User,
 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 
 const TERMS = ["First Term", "Second Term", "Third Term"];
 
@@ -53,22 +51,7 @@ interface Student {
   lastName?: string;
 }
 
-/** Converts a numeric total into a letter grade */
-function getGrade(total: number) {
-  if (total >= 80) return "A";
-  if (total >= 70) return "B";
-  if (total >= 60) return "C";
-  if (total >= 50) return "D";
-  if (total >= 40) return "E";
-  return "F";
-}
 
-/** Converts a number to an ordinal string e.g. 1 → "1st", 11 → "11th", 22 → "22nd" */
-function getOrdinal(n: number) {
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
 
 export default function PreviewPage() {
   usePageTitle("Preview Results");
@@ -81,6 +64,9 @@ export default function PreviewPage() {
   const [selectedTerm, setSelectedTerm] = useState("");
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [scores, setScores] = useState<ScoreRow[]>([]);
+  const selection = useRef("");
+  const [savedReport, setSavedReport] = useState<ReportData | null>(null);
+  const [loadedResultKey, setLoadedResultKey] = useState("");
   const [draftScores, setDraftScores] = useState<ScoreRow[]>([]);
   const [remark, setRemark] = useState("");
   const [editing, setEditing] = useState(false);
@@ -89,6 +75,8 @@ export default function PreviewPage() {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  selection.current = `${selectedStudentId}:${selectedYear}-${selectedTerm}`;
 
   /* Load the teacher's student list once on mount */
   useEffect(() => {
@@ -101,59 +89,33 @@ export default function PreviewPage() {
   /* Fetch result and calculate class position whenever the three filters change */
   useEffect(() => {
     if (!selectedStudentId || !selectedTerm || !selectedYear || !user) return;
+    let active = true;
+    setLoadedResultKey("");
     setLoading(true);
     setError(null);
     const termKey = `${selectedYear}-${selectedTerm}`;
 
     const fetchResult = async () => {
       try {
-        const snap = await getDoc(
-          doc(db, "results", selectedStudentId, "terms", termKey),
-        );
-        if (!snap.exists()) {
-          setScores([]);
-          setRemark("");
-          setPosition("");
-          setLoading(false);
-          return;
-        }
-
-        const data = snap.data();
-        setScores(data.scores || []);
-        setDraftScores(data.scores || []);
-        setRemark(data.remark || "");
-
-        /* Calculate provisional position by comparing this student's total
-           against all other students who have results for the same term */
-        const allStudents = await getDocs(
-          collection(db, "teachers", user.uid, "students"),
-        );
-        const studentTotal = (data.scores || []).reduce(
-          (sum: number, r: ScoreRow) => sum + r.total,
-          0,
-        );
-        const totals: number[] = [];
-        for (const s of allStudents.docs) {
-          if (s.id === selectedStudentId) continue;
-          const r = await getDoc(doc(db, "results", s.id, "terms", termKey));
-          if (r.exists()) {
-            totals.push(
-              (r.data().scores || []).reduce(
-                (sum: number, row: ScoreRow) => sum + row.total,
-                0,
-              ),
-            );
-          }
-        }
-        const rank = totals.filter((t) => t > studentTotal).length + 1;
-        setPosition(`${getOrdinal(rank)} out of ${allStudents.size}`);
+        const reports = await loadTeacherReports(user.uid, termKey);
+        if (!active) return;
+        const report = reports.find(r => r.studentId === selectedStudentId) || null;
+        setSavedReport(report);
+        setScores(report?.scores || []);
+        setDraftScores(report?.scores || []);
+        setRemark(report?.remark || "");
+        setEditing(false);
+        setPosition(report?.position ? `${report.position} out of ${report.totalStudents}` : "");
+        setLoadedResultKey(report ? `${selectedStudentId}:${termKey}` : "");
       } catch (err: unknown) {
-        setError(getFirestoreError((err as { code?: string }).code ?? ""));
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Failed to save results.");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchResult();
+    return () => { active = false; };
   }, [selectedStudentId, selectedTerm, selectedYear, user]);
 
   /* Enter edit mode — copy saved scores into a draft so originals are preserved until Done */
@@ -166,6 +128,7 @@ export default function PreviewPage() {
   const handleDone = async () => {
     if (!user || !selectedStudentId || !selectedTerm || !selectedYear) return;
     const termKey = `${selectedYear}-${selectedTerm}`;
+    if (loading || loadedResultKey !== `${selectedStudentId}:${termKey}`) { setError("Please wait for this student’s results to finish loading."); return; }
     setSaving(true);
     try {
       const updated = draftScores.map((row) => ({
@@ -173,19 +136,15 @@ export default function PreviewPage() {
         total: row.ca + row.exam,
         grade: getGrade(row.ca + row.exam),
       }));
-      await setDoc(doc(db, "results", selectedStudentId, "terms", termKey), {
-        teacherId: user.uid,
-        className: user.className, // Preserve class name for historical accuracy
-        term: selectedTerm,
-        year: selectedYear,
-        scores: updated,
-        remark,
-        updatedAt: serverTimestamp(),
-      });
-      setScores(updated);
+      await apiMutation("/api/teacher/results", "POST", { studentId: selectedStudentId, year: selectedYear, term: selectedTerm, scores: updated, remark });
+      const report = (await loadTeacherReports(user.uid, termKey)).find(r => r.studentId === selectedStudentId) || null;
+      if (selection.current !== `${selectedStudentId}:${termKey}`) return;
+      setSavedReport(report);
+      setPosition(report?.position ? `${report.position} out of ${report.totalStudents}` : "");
+      setScores(report?.scores || updated);
       setEditing(false);
     } catch (err: unknown) {
-      setError(getFirestoreError((err as { code?: string }).code ?? ""));
+      setError(err instanceof Error ? err.message : "Failed to save results.");
     } finally {
       setSaving(false);
     }
@@ -218,23 +177,14 @@ export default function PreviewPage() {
   /* Trigger file download in the chosen format using the current saved scores */
   const handleExport = async (format: ExportFormat) => {
     if (!student || !scores.length) return;
+    if (loading || editing || savedReport?.studentId !== selectedStudentId || savedReport?.termKey !== termKey) { setError("Finish loading or saving this report before exporting."); return; }
     setExporting(true);
-    const { exportResult } = await import("@/lib/exportResults");
-    await exportResult(
-      {
-        studentName: studentFullName,
-        className: user?.className ?? "",
-        term: selectedTerm,
-        year: selectedYear,
-        teacherName: user?.name ?? "",
-        scores,
-        remark,
-        position,
-        ...settings,
-      },
-      format,
-    );
-    setExporting(false);
+    try {
+      if (!savedReport) return;
+      const { exportResult } = await import("@/lib/exportResults");
+      await exportResult({ ...savedReport, ...settings }, format);
+    } catch (error) { setError(error instanceof Error ? error.message : "Export failed."); }
+    finally { setExporting(false); }
   };
 
   /* Bulk export — fetches results for EVERY student in the class and combines them */
@@ -244,49 +194,7 @@ export default function PreviewPage() {
     setExporting(true);
     const termKey = `${selectedYear}-${selectedTerm}`;
     try {
-      const dataList: ExportData[] = [];
-      const studentsSnap = await getDocs(
-        collection(db, "teachers", user.uid, "students"),
-      );
-
-      /* First, collect all student names/ids and their total scores to calculate positions */
-      const studentResults = await Promise.all(
-        studentsSnap.docs.map(async (sDoc) => {
-          const rSnap = await getDoc(
-            doc(db, "results", sDoc.id, "terms", termKey),
-          );
-          if (!rSnap.exists()) return null;
-          const rData = rSnap.data();
-          const total = (rData.scores || []).reduce(
-            (sum: number, r: ScoreRow) => sum + r.total,
-            0,
-          );
-          const sd = sDoc.data();
-          const sName = sd.name || `${sd.firstName || ""} ${sd.lastName || ""}`.trim() || "Unknown";
-          return { id: sDoc.id, name: sName, data: rData, total };
-        }),
-      );
-
-      const activeResults = studentResults.filter((r) => r !== null);
-      const allTotals = activeResults.map((r) => r!.total);
-
-      /* Build the full ExportData for each student */
-      activeResults.forEach((r) => {
-        if (!r) return;
-        const rank = allTotals.filter((t) => t > r.total).length + 1;
-        dataList.push({
-          studentName: r.name,
-          className: user.className || "",
-          term: selectedTerm,
-          year: selectedYear,
-          teacherName: user.name || "",
-          scores: r.data.scores || [],
-          remark: r.data.remark || "",
-          position: `${getOrdinal(rank)} out of ${studentsSnap.size}`,
-          ...settings,
-        });
-      });
-
+      const dataList = (await loadTeacherReports(user.uid, termKey)).map(report => ({ ...report, ...settings }));
       if (dataList.length === 0) {
         setError("No results found for any student in this term.");
       } else {

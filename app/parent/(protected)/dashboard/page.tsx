@@ -1,14 +1,14 @@
 "use client";
+import Breadcrumbs from "@/components/Breadcrumbs";
+import ErrorMessage from "@/components/ErrorMessage";
 import Navbar from "@/components/Navbar";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence, easeOut } from "framer-motion";
 import { SkeletonTable } from "@/components/Skeleton";
 import { useAuth } from "@/context/AuthContext";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import Breadcrumbs from "@/components/Breadcrumbs";
-import ErrorMessage from "@/components/ErrorMessage";
-import { GraduationCap, ArrowRight, ShieldAlert } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowRight, GraduationCap, ShieldAlert } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
 interface Child {
   id: string;
@@ -144,7 +144,7 @@ export default function ParentDashboard() {
               {children.map((child, i) => (
                 <motion.div key={child.id} custom={i} variants={cardVariants}>
                   <Link
-                    href={`/parent/results?studentId=${child.id}&class=${encodeURIComponent(child.className)}&name=${encodeURIComponent(child.name)}`}
+                    href={`/parent/results?studentId=${encodeURIComponent(child.id)}`}
                     className="bg-white/70 backdrop-blur-md rounded-[20px] sm:rounded-[24px] p-4 sm:p-5 border border-white shadow-xl shadow-slate-200/40 hover:shadow-2xl hover:shadow-blue-500/10 transition-all group duration-300 relative overflow-hidden flex items-center gap-4"
                   >
                     <div className="absolute top-0 right-0 p-4 opacity-0 group-hover:opacity-100 transition-opacity">

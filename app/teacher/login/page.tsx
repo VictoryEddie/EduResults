@@ -1,42 +1,22 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { signInWithEmailAndPassword, signOut, getIdToken } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
-import { motion } from "framer-motion";
-import { auth, db } from "@/lib/firebase";
-import { getAuthError } from "@/lib/authErrors";
-import { getFirestoreError } from "@/lib/firestoreErrors";
-import ErrorMessage from "@/components/ErrorMessage";
 import AnimatedButton from "@/components/AnimatedButton";
+import ErrorMessage from "@/components/ErrorMessage";
 import Modal from "@/components/Modal";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { getAuthError } from "@/lib/authErrors";
+import { loginAccount, loginDemoAccount } from "@/lib/authFlows";
+import { DEMO_ACCOUNTS } from "@/lib/demoAccounts";
+import { getFirestoreError } from "@/lib/firestoreErrors";
+import { motion } from "framer-motion";
+import Link from "next/link";
+import { useState } from "react";
 
-// Demo teachers data - stripped of passwords
-const DEMO_TEACHERS = [
-  {
-    name: "Adewale Okafor",
-    email: "adewale.okafor@eduresults.com",
-    className: "JSS 1A",
-  },
-  {
-    name: "Fatima Abdullahi",
-    email: "fatima.abdullahi@eduresults.com",
-    className: "SSS 2B",
-  },
-  {
-    name: "Chidera Nwankwo",
-    email: "chidera.nwankwo@eduresults.com",
-    className: "Primary 5C",
-  },
-];
+const DEMO_TEACHERS = DEMO_ACCOUNTS.teacher;
 
 export default function TeacherLogin() {
   usePageTitle("Teacher Sign In");
   const { settings } = useSchoolSettings();
-  const router = useRouter();
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,48 +28,19 @@ export default function TeacherLogin() {
     setError(null);
   };
 
-  const handleDemoLogin = async (teacher: typeof DEMO_TEACHERS[0]) => {
+  const handleDemoLogin = async (teacher: typeof DEMO_TEACHERS[number]) => {
     setDemoLoading(teacher.email);
     setError(null);
     try {
-      // 1. Get custom token from backend
-      const demoRes = await fetch("/api/auth/demo-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "teacher", email: teacher.email }),
-      });
-
-      const demoData = await demoRes.json();
-      if (!demoRes.ok) {
-        setError(demoData.error || "Failed to initialize demo login.");
-        return;
-      }
-
-      // 2. Sign in with the custom token
-      const { signInWithCustomToken } = await import("firebase/auth");
-      const { user } = await signInWithCustomToken(auth, demoData.customToken);
-
-      const idToken = await getIdToken(user, true);
-      const res = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, role: "teacher" }),
-      });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        await signOut(auth);
-        setError(errorData.error || "Failed to create session. Please try again.");
-        return;
-      }
+      await loginDemoAccount("teacher", teacher.email);
 
       window.location.href = "/teacher/dashboard";
-    } catch (err: any) {
-      const code = err.code ?? "";
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code ?? "";
       if (code === "permission-denied" || code === "not-found") {
         setError(getFirestoreError(code));
       } else {
-        setError(getAuthError(code));
+        setError(code ? getAuthError(code) : err instanceof Error ? err.message : "Sign-in failed.");
       }
     } finally {
       setDemoLoading(null);
@@ -101,48 +52,10 @@ export default function TeacherLogin() {
     setError(null);
     setLoading(true);
     try {
-      const { user } = await signInWithEmailAndPassword(
-        auth,
-        form.email,
-        form.password
-      );
-      if (!user.emailVerified) {
-        await signOut(auth);
-        setError(
-          "Please verify your email before signing in. Check your inbox for the verification link."
-        );
-        setLoading(false);
-        return;
-      }
-
-      const idToken = await getIdToken(user, true);
-      console.log("Teacher Login: Got ID token, length:", idToken.length);
-
-      const res = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, role: "teacher" }),
-      });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        console.error("Teacher Login: Session API failed:", errorData);
-        await signOut(auth);
-        if (res.status === 403) {
-          setError(errorData.error || "No teacher account found.");
-        } else {
-          setError(
-            `Failed to create session: ${errorData.details || errorData.error || "Please try again."}`
-          );
-        }
-        setLoading(false);
-        return;
-      }
-
-      console.log("Teacher Login: Session created successfully");
+      await loginAccount("teacher", form.email, form.password);
       window.location.href = "/teacher/dashboard";
-    } catch (err: any) {
-      const code = err.code ?? "";
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code ?? "";
       if (code === "permission-denied" || code === "not-found") {
         setError(getFirestoreError(code));
       } else {

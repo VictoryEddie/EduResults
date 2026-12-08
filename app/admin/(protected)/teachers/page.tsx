@@ -1,25 +1,24 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import Modal from "@/components/Modal";
-import AnimatedButton from "@/components/AnimatedButton";
-import { SkeletonTable } from "@/components/Skeleton";
-import { useToast } from "@/components/Toast";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { usePageTitle } from "@/hooks/usePageTitle";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import DemoLockModal from "@/components/DemoLockModal";
+import Modal from "@/components/Modal";
+import Navbar from "@/components/Navbar";
+import { SkeletonTable } from "@/components/Skeleton";
+import { useToast } from "@/components/Toast";
 import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  GraduationCap,
-  Search,
   Building2,
-  Trash2,
+  GraduationCap,
   Mail,
-  Users,
+  Search,
+  Trash2,
   UserPlus,
+  Users,
 } from "lucide-react";
+import { useState } from "react";
 
 interface Teacher {
   id: string;
@@ -27,12 +26,13 @@ interface Teacher {
   email: string;
   className: string;
   studentCount: number;
+  authCleanupPending?: boolean;
 }
 
 export default function AdminTeachersPage() {
   usePageTitle("Manage Teachers");
   const { showToast } = useToast();
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
   const { data: teachers = [], isLoading: loading, isError, refetch: fetchTeachers } = useQuery<Teacher[]>({
     queryKey: ['admin-teachers'],
     queryFn: async () => {
@@ -64,19 +64,29 @@ export default function AdminTeachersPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/teachers", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ teacherId: deleteTarget.id }),
-    });
-    if (res.ok) {
-      showToast(`${deleteTarget.name} has been removed.`, "success");
-      setDeleteTarget(null);
-      fetchTeachers();
-    } else {
-      showToast("Failed to remove teacher. Please try again.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/teachers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teacherId: deleteTarget.id }),
+      });
+      if (res.ok) {
+        const outcome = await res.json();
+        if (outcome.authCleanupPending) {
+          showToast("Access is removed. Authentication cleanup remains available in this list for retry.", "warning");
+          setDeleteTarget(null);
+          fetchTeachers();
+          return;
+        }
+        showToast(`${deleteTarget.name} has been removed.`, "success");
+        setDeleteTarget(null);
+        fetchTeachers();
+      } else {
+        showToast("Failed to remove teacher. Please try again.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const handleAddTeacher = async () => {
@@ -99,27 +109,31 @@ export default function AdminTeachersPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/teachers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newTeacher),
-    });
-    if (res.ok) {
-      showToast("Teacher added successfully!", "success");
-      setAddModalOpen(false);
-      setNewTeacher({
-        firstName: "",
-        lastName: "",
-        email: "",
-        className: "",
-        password: "",
+    try {
+      const res = await fetch("/api/admin/teachers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newTeacher),
       });
-      fetchTeachers();
-    } else {
-      const data = await res.json();
-      showToast(data.error ?? "Failed to add teacher.", "error");
-    }
-    setSaving(false);
+      if (res.ok) {
+        const outcome = await res.json();
+        showToast(outcome.resumed ? "Teacher account recovered. Its existing password is unchanged." : "Teacher added successfully!", "success");
+        setAddModalOpen(false);
+        setNewTeacher({
+          firstName: "",
+          lastName: "",
+          email: "",
+          className: "",
+          password: "",
+        });
+        fetchTeachers();
+      } else {
+        const data = await res.json();
+        showToast(data.error ?? "Failed to add teacher.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const handleUpdateClass = async () => {
@@ -132,24 +146,27 @@ export default function AdminTeachersPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/teachers/class-name", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        teacherId: classTarget.id,
-        className: newClass.trim(),
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      showToast("Class name updated successfully.", "success");
-      setClassTarget(null);
-      setNewClass("");
-      fetchTeachers();
-    } else {
-      showToast(data.error ?? "Failed to update class name.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/teachers/class-name", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          teacherId: classTarget.id,
+          className: newClass.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("Class name updated successfully.", "success");
+        setClassTarget(null);
+        setNewClass("");
+        fetchTeachers();
+      } else {
+        showToast(data.error ?? "Failed to update class name.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const filtered = teachers.filter(
@@ -244,7 +261,7 @@ export default function AdminTeachersPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
-                    {filtered.map((teacher, i) => (
+                    {filtered.map((teacher) => (
                       <motion.tr
                         key={teacher.id}
                         initial={{ opacity: 0 }}
@@ -263,6 +280,7 @@ export default function AdminTeachersPage() {
                               <p className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
                                 <Mail className="w-3 h-3" /> {teacher.email}
                               </p>
+                              {teacher.authCleanupPending && <p className="text-[10px] font-bold text-amber-600">Authentication cleanup pending</p>}
                             </div>
                           </div>
                         </td>
@@ -283,7 +301,7 @@ export default function AdminTeachersPage() {
                         </td>
                         <td className="px-8 py-5">
                           <div className="flex gap-2 justify-end transition-opacity">
-                            <button
+                            {!teacher.authCleanupPending && <button
                               onClick={() => {
                                 setClassTarget(teacher);
                                 setNewClass(teacher.className);
@@ -292,10 +310,10 @@ export default function AdminTeachersPage() {
                               className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all"
                             >
                               <Building2 className="w-4 h-4" />
-                            </button>
+                            </button>}
                             <button
                               onClick={() => setDeleteTarget(teacher)}
-                              title="Remove Teacher"
+                              title={teacher.authCleanupPending ? "Retry Authentication Cleanup" : "Remove Teacher"}
                               className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -327,19 +345,21 @@ export default function AdminTeachersPage() {
       <Modal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        title="Remove Teacher"
+        title={deleteTarget?.authCleanupPending ? "Retry Authentication Cleanup" : "Remove Teacher"}
       >
         <div className="p-2">
           <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mb-6 mx-auto">
             <Trash2 className="w-8 h-8" />
           </div>
           <p className="text-slate-600 text-center mb-8 font-medium leading-relaxed">
-            Are you sure you want to remove{" "}
+            {deleteTarget?.authCleanupPending ? "Retry deleting the remaining Authentication identity for " : "Are you sure you want to remove "}
             <span className="font-black text-slate-900">
               {deleteTarget?.name}
             </span>
-            ? Their students will be moved to{" "}
+            {deleteTarget?.authCleanupPending ? "? Database access is already removed." : "? Their students will be moved to "}
+            {!deleteTarget?.authCleanupPending && <>
             <span className="text-rose-500 font-bold">orphaned records</span>.
+            </>}
           </p>
           <div className="flex gap-3">
             <button
@@ -347,7 +367,7 @@ export default function AdminTeachersPage() {
               onClick={handleDelete}
               className="flex-1 bg-rose-600 text-white py-4 rounded-2xl font-black hover:bg-rose-700 transition-all shadow-lg shadow-rose-200"
             >
-              {saving ? "Processing..." : "Confirm Removal"}
+              {saving ? "Processing..." : deleteTarget?.authCleanupPending ? "Retry Cleanup" : "Confirm Removal"}
             </button>
             <button
               onClick={() => setDeleteTarget(null)}

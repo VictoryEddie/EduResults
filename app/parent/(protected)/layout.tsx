@@ -1,6 +1,6 @@
-import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 import { verifySession } from "@/lib/verifySession";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 
 export default async function ProtectedParentLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
@@ -10,8 +10,8 @@ export default async function ProtectedParentLayout({ children }: { children: Re
     redirect("/parent/login");
   }
 
-  const session = await verifySession(token);
-  
+  const session = await verifySession(token, "parent");
+
   if (!session) {
     redirect("/parent/login");
   }
@@ -19,5 +19,6 @@ export default async function ProtectedParentLayout({ children }: { children: Re
   // Optional: check session properties if there is a role or something
   // if (session.role !== "parent") { ... }
 
-  return <>{children}</>;
+  return <ProtectedHistoryGuard role="parent" principal={session.uid}>{children}</ProtectedHistoryGuard>;
 }
+import ProtectedHistoryGuard from "@/components/ProtectedHistoryGuard";

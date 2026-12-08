@@ -1,12 +1,13 @@
 "use client";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
-import ErrorMessage from "@/components/ErrorMessage";
 import AnimatedButton from "@/components/AnimatedButton";
+import ErrorMessage from "@/components/ErrorMessage";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { broadcastSessionChange, clearClientSessionEnded, withClientSessionMutation } from "@/lib/clientSession";
+import { AnimatePresence, motion } from "framer-motion";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 
 export default function AdminLoginPage() {
@@ -89,12 +90,19 @@ export default function AdminLoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.email, password: form.password }),
+      const { res, data } = await withClientSessionMutation(async () => {
+        const res = await fetch("/api/admin/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: form.email, password: form.password }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          clearClientSessionEnded();
+          broadcastSessionChange();
+        }
+        return { res, data };
       });
-      const data = await res.json();
       if (!res.ok) {
         setError(data.error);
         return;
@@ -113,12 +121,18 @@ export default function AdminLoginPage() {
     setError(null);
     try {
       // Login via secure backend endpoint
-      const res = await fetch("/api/admin/demo-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const { res, data } = await withClientSessionMutation(async () => {
+        const res = await fetch("/api/admin/demo-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        });
+        const data = await res.json();
+        if (res.ok) {
+          clearClientSessionEnded();
+          broadcastSessionChange();
+        }
+        return { res, data };
       });
-
-      const data = await res.json();
       if (!res.ok) {
         setError(data.error);
         return;

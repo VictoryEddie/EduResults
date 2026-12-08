@@ -1,26 +1,20 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import AnimatedButton from "@/components/AnimatedButton";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, Suspense } from "react";
-import { doc, getDoc, collection, getDocs } from "firebase/firestore";
-import { db } from "@/lib/firebase";
-import { useAuth } from "@/context/AuthContext";
-import { useReactToPrint } from "react-to-print";
-import { motion, AnimatePresence } from "framer-motion";
-import { usePageTitle } from "@/hooks/usePageTitle";
 import Breadcrumbs from "@/components/Breadcrumbs";
-import { Printer, FileText, AlertCircle, Loader2 } from "lucide-react";
+import Navbar from "@/components/Navbar";
+import { useAuth } from "@/context/AuthContext";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { loadTeacherReports } from "@/lib/reportClient";
+import { motion } from "framer-motion";
+import { AlertCircle, FileText, Loader2, Printer } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useReactToPrint } from "react-to-print";
 
 // ─────────────────────────────────────────────────────────────────────────
 
 interface ScoreRow { subject: string; ca: number; exam: number; total: number; grade: string; }
 
-function getOrdinal(n: number) {
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
+
 
 function PrintContent() {
   const { user } = useAuth();
@@ -38,6 +32,8 @@ function PrintContent() {
   });
 
   const [studentName, setStudentName] = useState("");
+  const [reportClass, setReportClass] = useState("");
+  const [reportTeacher, setReportTeacher] = useState("");
   const [parentEmail, setParentEmail] = useState("");
   const [scores, setScores] = useState<ScoreRow[]>([]);
   const [remark, setRemark] = useState("");
@@ -75,46 +71,33 @@ function PrintContent() {
       .catch(() => console.error("Could not load school settings"));
 
     if (!studentId || !term || !user) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
     const fetchData = async () => {
       try {
-        const studentDoc = await getDoc(doc(db, "teachers", user.uid, "students", studentId));
-        if (!studentDoc.exists()) { setError("Student not found."); setLoading(false); return; }
-        setStudentName(studentDoc.data().name);
-        setParentEmail(studentDoc.data().parentEmail ?? "");
-
-        const resultDoc = await getDoc(doc(db, "results", studentId, "terms", term));
-        if (!resultDoc.exists()) { setError("No results found for this student and term."); setLoading(false); return; }
-        const data = resultDoc.data();
-        setScores(data.scores || []);
-        setRemark(data.remark || "");
-        setPromotionStatus(data.promotionStatus || "");
-        setTermEndDate(data.termEndDate ?? null);
-
-        // Use pre-calculated rank if available
-        if (data.position) {
-          setPosition(getOrdinal(data.position));
-          setTotalStudents(data.totalStudents || 0);
-        } else {
-          // Fallback to calculation if not yet published or pre-calculated
-          const allStudents = await getDocs(collection(db, "teachers", user.uid, "students"));
-          setTotalStudents(allStudents.size);
-          const studentTotal = (data.scores || []).reduce((sum: number, r: ScoreRow) => sum + r.total, 0);
-          const totals: number[] = [];
-          for (const s of allStudents.docs) {
-            if (s.id === studentId) continue;
-            const r = await getDoc(doc(db, "results", s.id, "terms", term));
-            if (r.exists()) totals.push((r.data().scores || []).reduce((sum: number, row: ScoreRow) => sum + row.total, 0));
-          }
-          const rank = totals.filter((t) => t > studentTotal).length + 1;
-          setPosition(getOrdinal(rank));
-        }
+        const report = (await loadTeacherReports(user.uid, term)).find(r => r.studentId === studentId);
+        if (!active) return;
+        if (!report) { setError("No results found for this student and term."); return; }
+        setStudentName(report.studentName);
+        setReportClass(report.className);
+        setReportTeacher(report.teacherName);
+        setParentEmail(report.parentEmail);
+        setScores(report.scores);
+        setRemark(report.remark);
+        setPromotionStatus(report.promotionStatus);
+        setTermEndDate(report.termEndDate);
+        setPosition(report.position);
+        setTotalStudents(report.totalStudents);
       } catch {
+        if (!active) return;
         setError("Failed to load result data. Please try again.");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchData();
+    return () => { active = false; };
   }, [studentId, term, user]);
 
   if (!studentId || !term) return (
@@ -152,12 +135,12 @@ function PrintContent() {
       {/* Ambient background decoration */}
       <div className="absolute top-0 right-0 w-[50%] h-[50%] bg-amber-100/30 rounded-full blur-[120px] -z-10" />
       <div className="absolute bottom-0 left-0 w-[40%] h-[40%] bg-purple-100/30 rounded-full blur-[120px] -z-10" />
-      
+
       <Navbar role="teacher" />
-      
+
       <main className="max-w-4xl mx-auto px-6 py-12 relative z-10">
         <Breadcrumbs />
-        
+
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10 no-print">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-blue-600 rounded-2xl shadow-lg shadow-blue-100">
@@ -168,7 +151,7 @@ function PrintContent() {
               <p className="text-slate-500 font-medium">Official academic report for {studentName}</p>
             </div>
           </div>
-          <button 
+          <button
             onClick={() => handlePrint()}
             className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-8 py-4 rounded-2xl font-black transition-all shadow-xl shadow-blue-200"
           >
@@ -196,17 +179,17 @@ function PrintContent() {
           {/* Student Info Grid */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-y-8 gap-x-12 mb-12">
             <InfoItem label="Student Name" value={studentName} bold />
-            <InfoItem label="Class" value={user?.className || "—"} />
+            <InfoItem label="Class" value={reportClass || "—"} />
             <InfoItem label="Academic Term" value={termDisplay} />
             <InfoItem label="Term End Date" value={termEndDate ? new Date(termEndDate).toLocaleDateString() : "—"} />
             <InfoItem label="Class Position" value={position} highlight />
             <InfoItem label="Total in Class" value={totalStudents.toString()} />
             <InfoItem label="Guardian Email" value={parentEmail} />
             {promotionStatus && (
-              <InfoItem 
-                label="Promotion Status" 
-                value={promotionStatus} 
-                statusColor={promotionStatus === "Promoted" ? "text-emerald-600" : "text-rose-500"} 
+              <InfoItem
+                label="Promotion Status"
+                value={promotionStatus}
+                statusColor={promotionStatus === "Promoted" ? "text-emerald-600" : "text-rose-500"}
               />
             )}
           </div>
@@ -224,7 +207,7 @@ function PrintContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {scores.map((row, i) => (
+                {scores.map((row) => (
                   <tr key={row.subject} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-8 py-5 font-black text-slate-900">{row.subject}</td>
                     <td className="px-8 py-5 text-center font-bold text-slate-600">{row.ca}</td>
@@ -232,8 +215,8 @@ function PrintContent() {
                     <td className="px-8 py-5 text-center font-black text-xl text-slate-900">{row.total}</td>
                     <td className="px-8 py-5 text-center">
                       <span className={`inline-flex items-center justify-center w-10 h-10 rounded-xl font-black text-sm ${
-                        row.grade === "A" ? "bg-emerald-50 text-emerald-600" : 
-                        row.grade === "F" ? "bg-rose-50 text-rose-500" : 
+                        row.grade === "A" ? "bg-emerald-50 text-emerald-600" :
+                        row.grade === "F" ? "bg-rose-50 text-rose-500" :
                         "bg-amber-50 text-amber-600"
                       }`}>
                         {row.grade}
@@ -258,7 +241,7 @@ function PrintContent() {
             <div className="text-center">
               <div className="w-48 border-b-2 border-slate-900 mb-2" />
               <p className="text-[10px] font-black text-slate-900 uppercase tracking-widest">Class Teacher Signature</p>
-              <p className="text-sm font-bold text-slate-500 mt-1">{user?.name}</p>
+              <p className="text-sm font-bold text-slate-500 mt-1">{reportTeacher}</p>
             </div>
             <div className="text-center">
               <div className="w-48 border-b-2 border-slate-900 mb-2" />
@@ -271,10 +254,10 @@ function PrintContent() {
   );
 }
 
-function InfoItem({ label, value, bold, highlight, statusColor }: { 
-  label: string; 
-  value: string; 
-  bold?: boolean; 
+function InfoItem({ label, value, bold, highlight, statusColor }: {
+  label: string;
+  value: string;
+  bold?: boolean;
   highlight?: boolean;
   statusColor?: string;
 }) {

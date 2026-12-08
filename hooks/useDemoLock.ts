@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { useEffect, useState } from "react";
 
 export function useDemoLock() {
   const { user } = useAuth();
@@ -25,9 +25,7 @@ export function useDemoLock() {
   // Check if current logged-in user is a demo account (Teacher, Parent, or Admin)
   const isDemoUser = Boolean(
     isAdminDemo ||
-    user?.email?.endsWith("@demo.com") ||
-    user?.email?.endsWith("@eduresults.com") ||
-    user?.email?.startsWith("demo.")
+    user?.isDemo
   );
 
   /**

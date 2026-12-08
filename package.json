@@ -2,30 +2,36 @@
   "name": "eduresults",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/*.test.cjs",
+    "test:browser:logout": "node tests/logout-browser.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-eduresults \"node --test tests/firestore-rules.test.cjs\"",
+    "typecheck": "tsc --noEmit --incremental false"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.3",
     "@upstash/ratelimit": "^2.0.8",
     "@upstash/redis": "^1.38.0",
     "bcryptjs": "^3.0.3",
-    "firebase": "^12.11.0",
-    "firebase-admin": "^13.7.0",
+    "firebase": "12.11.0",
+    "firebase-admin": "^14.5.1",
     "framer-motion": "^12.38.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.7",
     "lucide-react": "^1.9.0",
-    "next": "16.2.2",
-    "nodemailer": "^8.0.5",
+    "next": "16.4.6",
+    "nodemailer": "^10.6.2",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-to-print": "^3.3.0",
-    "resend": "^6.10.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -36,7 +42,19 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.2",
+    "firebase-tools": "15.38.1",
+    "playwright-core": "^1.57.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "@fastify/busboy": "3.2.2",
+    "@grpc/grpc-js": "1.14.7",
+    "dompurify": "3.5.1",
+    "fflate": "0.8.3",
+    "eslint-plugin-react-hooks": "7.0.1",
+    "protobufjs": "7.6.6",
+    "source-map-js": "1.2.2",
+    "websocket-driver": "0.8.3"
   }
 }

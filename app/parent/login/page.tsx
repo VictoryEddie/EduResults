@@ -1,42 +1,22 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
-import { signInWithEmailAndPassword, signOut, getIdToken } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
-import { motion } from "framer-motion";
-import { auth, db } from "@/lib/firebase";
-import { getAuthError } from "@/lib/authErrors";
-import { getFirestoreError } from "@/lib/firestoreErrors";
-import ErrorMessage from "@/components/ErrorMessage";
 import AnimatedButton from "@/components/AnimatedButton";
+import ErrorMessage from "@/components/ErrorMessage";
 import Modal from "@/components/Modal";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
+import { getAuthError } from "@/lib/authErrors";
+import { loginAccount, loginDemoAccount } from "@/lib/authFlows";
+import { DEMO_ACCOUNTS } from "@/lib/demoAccounts";
+import { getFirestoreError } from "@/lib/firestoreErrors";
+import { motion } from "framer-motion";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
-// Demo parents base data
-const DEMO_PARENTS_BASE = [
-  {
-    name: "Babatunde Adebayo",
-    email: "babatunde.adebayo@demo.com",
-    password: "demo1234",
-  },
-  {
-    name: "Oluwaseun Balogun",
-    email: "oluwaseun.balogun@demo.com",
-    password: "demo1234",
-  },
-  {
-    name: "Mubarak Omoregie",
-    email: "mubarak.omoregie@demo.com",
-    password: "demo1234",
-  },
-];
+const DEMO_PARENTS = DEMO_ACCOUNTS.parent;
 
 export default function ParentLogin() {
   usePageTitle("Parent Sign In");
   const { settings } = useSchoolSettings();
-  const router = useRouter();
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,38 +38,19 @@ export default function ParentLogin() {
     setError(null);
   };
 
-  const handleDemoLogin = async (parent: typeof DEMO_PARENTS_BASE[0]) => {
+  const handleDemoLogin = async (parent: typeof DEMO_PARENTS[number]) => {
     setDemoLoading(parent.email);
     setError(null);
     try {
-      // Login as demo parent
-      const { user } = await signInWithEmailAndPassword(
-        auth,
-        parent.email,
-        parent.password
-      );
-
-      const idToken = await getIdToken(user, true);
-      const res = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, role: "parent" }),
-      });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        await signOut(auth);
-        setError(errorData.error || "Failed to create session. Please try again.");
-        return;
-      }
+      await loginDemoAccount("parent", parent.email);
 
       window.location.href = "/parent/dashboard";
-    } catch (err: any) {
-      const code = err.code ?? "";
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code ?? "";
       if (code === "permission-denied" || code === "not-found") {
         setError(getFirestoreError(code));
       } else {
-        setError(getAuthError(code));
+        setError(code ? getAuthError(code) : err instanceof Error ? err.message : "Sign-in failed.");
       }
     } finally {
       setDemoLoading(null);
@@ -101,41 +62,10 @@ export default function ParentLogin() {
     setError(null);
     setLoading(true);
     try {
-      const { user } = await signInWithEmailAndPassword(
-        auth,
-        form.email,
-        form.password
-      );
-
-      const idToken = await getIdToken(user, true);
-      console.log("Parent Login: Got ID token, length:", idToken.length);
-
-      const res = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, role: "parent" }),
-      });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        console.error("Parent Login: Session API failed:", errorData);
-        await signOut(auth);
-
-        if (res.status === 403) {
-          setError(errorData.error || "No parent account found.");
-        } else {
-          setError(
-            `Failed to create session: ${errorData.details || errorData.error || "Please try again."}`
-          );
-        }
-        setLoading(false);
-        return;
-      }
-
-      console.log("Parent Login: Session created successfully");
+      await loginAccount("parent", form.email, form.password);
       window.location.href = "/parent/dashboard";
-    } catch (err: any) {
-      const code = err.code ?? "";
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code ?? "";
       if (code === "permission-denied" || code === "not-found") {
         setError(getFirestoreError(code));
       } else {
@@ -198,7 +128,7 @@ export default function ParentLogin() {
                 title="Select Demo Parent Account"
               >
                 <div className="space-y-3 pt-2">
-                  {DEMO_PARENTS_BASE.map((parent) => {
+                  {DEMO_PARENTS.map((parent) => {
                     const cnt = counts[parent.email] ?? 0;
                     const countLabel = cnt === 1 ? "1 child" : `${cnt} children`;
                     return (

@@ -1,7 +1,7 @@
 "use client";
 
 import Modal from "@/components/Modal";
-import { Lock, ArrowRight, ShieldAlert, ExternalLink } from "lucide-react";
+import { ExternalLink, Lock, ShieldAlert } from "lucide-react";
 
 interface DemoLockModalProps {
   open: boolean;

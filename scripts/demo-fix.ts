@@ -5,12 +5,13 @@
  * Fixes all demo parent profiles, links children, fixes typos, and publishes all term results.
  */
 
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { initializeApp, cert, getApps } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
-import { getAuth } from "firebase-admin/auth";
+import { DEMO_ACCOUNTS } from "../lib/demoAccounts";
 
 // ── Load .env.local ──────────────────────────────────────────────────────────
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -44,31 +45,30 @@ if (!getApps().length) {
 const db = getFirestore();
 const auth = getAuth();
 
-const DEMO_PARENTS = [
-  { name: "Babatunde Adebayo", email: "babatunde.adebayo@demo.com", password: "demo1234" },
-  { name: "Oluwaseun Balogun", email: "oluwaseun.balogun@demo.com", password: "demo1234" },
-  { name: "Mubarak Omoregie",  email: "mubarak.omoregie@demo.com",  password: "demo1234" },
-];
+const DEMO_PARENTS = DEMO_ACCOUNTS.parent;
+const [babatunde, , mubarak] = DEMO_PARENTS;
 
 async function main() {
+  const password = process.env.DEMO_PARENT_PASSWORD;
+  if (!password) throw new Error("DEMO_PARENT_PASSWORD is required to provision missing demo parents.");
   console.log("🚀 Starting Demo Data Fix & Synchronization...\n");
 
   // 1. Ensure Auth users exist & create profile docs in /parents/{uid}
-  for (const p of DEMO_PARENTS) {
+  for (const [index, p] of DEMO_PARENTS.entries()) {
     let uid = "";
     try {
       const userRecord = await auth.getUserByEmail(p.email);
       uid = userRecord.uid;
-      console.log(`[Auth] Found existing Auth user for ${p.name} (${uid})`);
-    } catch (e: any) {
-      if (e.code === "auth/user-not-found") {
+      console.log(`[Auth] Demo parent ${index + 1}: existing account found`);
+    } catch (e: unknown) {
+      if ((e as { code?: string }).code === "auth/user-not-found") {
         const newUser = await auth.createUser({
           email: p.email,
-          password: p.password,
+          password,
           displayName: p.name,
         });
         uid = newUser.uid;
-        console.log(`[Auth] Created Auth user for ${p.name} (${uid})`);
+        console.log(`[Auth] Demo parent ${index + 1}: account created`);
       } else {
         throw e;
       }
@@ -84,64 +84,101 @@ async function main() {
       },
       { merge: true }
     );
-    console.log(`[Firestore] Profile saved at parents/${uid} (${p.email})`);
+    console.log(`[Firestore] Demo parent ${index + 1}: profile ready`);
   }
 
-  // 2. Fix email typos in student documents across all teacher classes
-  console.log("\n[Firestore] Scanning students to fix email typos and unlinked records...");
-  const studentsSnap = await db.collectionGroup("students").get();
-  
-  for (const sDoc of studentsSnap.docs) {
+  // Resolve only the explicitly configured demo teachers. Never scan or mutate a real roster.
+  const demoTeacherDocs: FirebaseFirestore.DocumentSnapshot[] = [];
+  for (const teacher of DEMO_ACCOUNTS.teacher) {
+    const user = await auth.getUserByEmail(teacher.email);
+    if (user.disabled) throw new Error("A configured demo teacher is disabled.");
+    const profile = await db.collection("teachers").doc(user.uid).get();
+    if (!profile.exists || profile.data()?.email?.toLowerCase() !== teacher.email.toLowerCase()) {
+      throw new Error("A configured demo teacher does not have a matching profile.");
+    }
+    demoTeacherDocs.push(profile);
+  }
+  const demoStudentSnapshots = await Promise.all(
+    demoTeacherDocs.map((teacher) => teacher.ref.collection("students").get()),
+  );
+  const demoStudents = demoStudentSnapshots.flatMap((snapshot) => snapshot.docs);
+
+  // 2. Fix known demo-link typos inside demo-teacher rosters only.
+  console.log("\n[Firestore] Checking demo rosters for legacy parent-link typos...");
+
+  for (const sDoc of demoStudents) {
     const data = sDoc.data();
     const currentEmail = (data.parentEmail || "").toLowerCase().trim();
 
-    // Fix typo: babatunde.chukwudum@demo.com -> babatunde.adebayo@demo.com
-    if (currentEmail.includes("chukwudum") || currentEmail.includes("chukudum")) {
-      await sDoc.ref.update({ parentEmail: "babatunde.adebayo@demo.com" });
-      console.log(`  ✓ Fixed typo on student ${data.name || sDoc.id}: babatunde.adebayo@demo.com`);
+    // Repair known legacy misspellings of the first configured demo-parent link.
+    if (babatunde.legacyEmails.some((legacyEmail) => legacyEmail === currentEmail)) {
+      const repaired = await db.runTransaction(async (transaction) => {
+        const current = await transaction.get(sDoc.ref);
+        const email = (current.data()?.parentEmail || "").toLowerCase().trim();
+        if (!babatunde.legacyEmails.some((legacyEmail) => legacyEmail === email)) return false;
+        transaction.update(sDoc.ref, { parentEmail: babatunde.email });
+        return true;
+      });
+      if (repaired) console.log("  Fixed one stale demo-parent link");
     }
   }
 
   // 3. Reassign 1 student to Mubarak Omoregie so he has 4 children total
-  console.log("\n[Firestore] Reassigning 1 student to Mubarak Omoregie (mubarak.omoregie@demo.com)...");
+  console.log("\n[Firestore] Checking the configured demo-parent distribution...");
   let mubarakCount = 0;
   let candidateForMubarak: FirebaseFirestore.QueryDocumentSnapshot | null = null;
 
-  for (const sDoc of studentsSnap.docs) {
+  for (const sDoc of demoStudents) {
     const pe = (sDoc.data().parentEmail || "").toLowerCase().trim();
-    if (pe === "mubarak.omoregie@demo.com") {
+    if (pe === mubarak.email) {
       mubarakCount++;
-    } else if (!candidateForMubarak && pe !== "babatunde.adebayo@demo.com" && pe !== "oluwaseun.balogun@demo.com") {
+    } else if (!candidateForMubarak && pe === "") {
       candidateForMubarak = sDoc;
     }
   }
 
   if (mubarakCount < 4 && candidateForMubarak) {
-    await candidateForMubarak.ref.update({ parentEmail: "mubarak.omoregie@demo.com" });
-    const sName = candidateForMubarak.data().name || candidateForMubarak.id;
-    console.log(`  ✓ Assigned student "${sName}" to Mubarak Omoregie! Mubarak now has 4 children.`);
+    const assigned = await db.runTransaction(async (transaction) => {
+      const current = await transaction.get(candidateForMubarak!.ref);
+      if (!current.exists || (current.data()?.parentEmail || "").trim() !== "") return false;
+      transaction.update(candidateForMubarak!.ref, { parentEmail: mubarak.email });
+      return true;
+    });
+    console.log(assigned ? "  Assigned one sample student to demo parent 3" : "  Candidate changed; no reassignment performed");
   } else {
-    console.log(`  Mubarak already has ${mubarakCount} children.`);
+    console.log(`  Demo parent 3 already has ${mubarakCount} linked students`);
   }
 
   // 4. Ensure all term results for all demo children are set to published: true and have parentEmail
   console.log("\n[Firestore] Publishing all term results and attaching parent emails...");
   const demoParentEmails = new Set(DEMO_PARENTS.map((p) => p.email.toLowerCase()));
 
-  // Re-fetch all students to get updated parentEmails
-  const updatedStudentsSnap = await db.collectionGroup("students").get();
+  // Re-fetch only the verified demo rosters to get updated parent links.
+  const updatedStudentSnapshots = await Promise.all(
+    demoTeacherDocs.map((teacher) => teacher.ref.collection("students").get()),
+  );
+  const updatedDemoStudents = updatedStudentSnapshots.flatMap((snapshot) => snapshot.docs);
   let updatedResultsCount = 0;
 
-  for (const sDoc of updatedStudentsSnap.docs) {
+  for (const sDoc of updatedDemoStudents) {
     const parentEmail = (sDoc.data().parentEmail || "").toLowerCase().trim();
     if (demoParentEmails.has(parentEmail)) {
       const termsSnap = await db.collection("results").doc(sDoc.id).collection("terms").get();
       for (const tDoc of termsSnap.docs) {
-        await tDoc.ref.update({
-          published: true,
-          parentEmail: parentEmail,
+        const published = await db.runTransaction(async (transaction) => {
+          const [currentStudent, currentTerm] = await Promise.all([
+            transaction.get(sDoc.ref),
+            transaction.get(tDoc.ref),
+          ]);
+          const currentParent = (currentStudent.data()?.parentEmail || "").toLowerCase().trim();
+          if (!currentStudent.exists || !currentTerm.exists || !demoParentEmails.has(currentParent)) return false;
+          transaction.update(tDoc.ref, {
+            published: true,
+            parentEmail: currentParent,
+          });
+          return true;
         });
-        updatedResultsCount++;
+        if (published) updatedResultsCount++;
       }
     }
   }

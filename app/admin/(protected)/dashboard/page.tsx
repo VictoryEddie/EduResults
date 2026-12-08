@@ -1,24 +1,24 @@
 "use client";
+import Breadcrumbs from "@/components/Breadcrumbs";
+import ErrorMessage from "@/components/ErrorMessage";
 import Navbar from "@/components/Navbar";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { motion, easeOut } from "framer-motion";
 import { SkeletonDashboard } from "@/components/Skeleton";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import ErrorMessage from "@/components/ErrorMessage";
-import Breadcrumbs from "@/components/Breadcrumbs";
+import { motion } from "framer-motion";
 import {
+  AlertTriangle,
+  Building2,
+  ChevronRight,
+  ClipboardList,
   GraduationCap,
+  Settings,
+  ShieldCheck,
   Users,
   UserSquare2,
-  AlertTriangle,
   UserX,
-  Settings,
-  ClipboardList,
-  ChevronRight,
-  ShieldCheck,
-  Building2,
 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
 interface Stats {
   totalTeachers: number;

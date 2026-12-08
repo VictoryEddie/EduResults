@@ -1,17 +1,12 @@
-import { NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
+import { DEMO_ACCOUNTS } from "@/lib/demoAccounts";
+import { NextResponse } from "next/server";
 
 export async function GET() {
   try {
-    const demoEmails = [
-      "babatunde.adebayo@demo.com",
-      "oluwaseun.balogun@demo.com",
-      "mubarak.omoregie@demo.com",
-    ];
-
     const counts: Record<string, number> = {};
 
-    for (const email of demoEmails) {
+    for (const { email } of DEMO_ACCOUNTS.parent) {
       const snap = await adminDb
         .collectionGroup("students")
         .where("parentEmail", "==", email)
@@ -20,7 +15,7 @@ export async function GET() {
     }
 
     return NextResponse.json({ counts });
-  } catch (error) {
+  } catch {
     return NextResponse.json({ counts: {} }, { status: 500 });
   }
 }

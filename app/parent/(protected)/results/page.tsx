@@ -1,61 +1,40 @@
 "use client";
+import { useQuery } from "@tanstack/react-query";
+import AnimatedButton from "@/components/AnimatedButton";
 import Navbar from "@/components/Navbar";
 import PageTransition from "@/components/PageTransition";
-import AnimatedButton from "@/components/AnimatedButton";
 import { SkeletonResults } from "@/components/Skeleton";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState, Suspense } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { doc, getDoc, collection, getDocs } from "firebase/firestore";
-import { db } from "@/lib/firebase";
-import { getFirestoreError } from "@/lib/firestoreErrors";
-import type { ExportFormat } from "@/lib/exportResults";
-import { ACADEMIC_YEARS } from "@/lib/academicYears";
+import { useAuth } from "@/context/AuthContext";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSchoolSettings } from "@/hooks/useSchoolSettings";
-import { useAuth } from "@/context/AuthContext";
+import { ACADEMIC_YEARS } from "@/lib/academicYears";
+import type { ExportFormat } from "@/lib/exportResults";
+import { getFirestoreError } from "@/lib/firestoreErrors";
+import { loadParentReport } from "@/lib/reportClient";
+import type { ReportData } from "@/lib/reportData";
+import { getGrade } from "@/lib/results";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Trophy,
-  TrendingUp,
-  Calendar,
-  BookOpen,
-  Download,
   ArrowLeftRight,
-  Medal,
-  Star,
+  BookOpen,
+  Calendar,
   CheckCircle2,
   ChevronDown,
-  User,
+  Download,
   GraduationCap,
+  Medal,
   Search,
+  Star,
+  TrendingUp,
+  Trophy,
+  User,
 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
 const TERMS = ["First Term", "Second Term", "Third Term"];
 
-interface ScoreRow {
-  subject: string;
-  ca: number;
-  exam: number;
-  total: number;
-  grade: string;
-}
-interface TermResult {
-  termKey: string;
-  term: string;
-  year: string;
-  scores: ScoreRow[];
-  remark: string;
-  teacherName: string;
-  position: string;
-  totalStudents: number;
-  promotionStatus?: string;
-}
-
-function getOrdinal(n: number) {
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
+type TermResult = ReportData;
 
 function getOverallGrade(avg: number) {
   if (avg >= 80)
@@ -90,6 +69,7 @@ function getOverallGrade(avg: number) {
       bg: "bg-orange-50",
       border: "border-orange-100",
     };
+  if (getGrade(avg) === "E") return { grade: "E", label: "Below Average", color: "text-orange-500", bg: "bg-orange-50", border: "border-orange-100" };
   return {
     grade: "F",
     label: "Below Average",
@@ -105,141 +85,48 @@ function ResultsContent() {
   const { user, loading: authLoading } = useAuth();
   const params = useSearchParams();
   const studentId = params.get("studentId") || "";
-  const childName = params.get("name") || "Student";
-  const className = params.get("class") || "";
 
   const [selectedYear, setSelectedYear] = useState("");
   const [selectedTerm, setSelectedTerm] = useState("");
-  const [result, setResult] = useState<TermResult | null>(null);
-  const [compareResult, setCompareResult] = useState<TermResult | null>(null);
   const [showCompare, setShowCompare] = useState(false);
   const [compareYear, setCompareYear] = useState("");
   const [compareTerm, setCompareTerm] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [compareLoading, setCompareLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [requestedComparison, setRequestedComparison] = useState("");
+  const [actionError, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-
-  const fetchResult = async (
-    year: string,
-    term: string,
-  ): Promise<TermResult | null> => {
-    const termKey = `${year}-${term}`;
-
-    const fetchWithRetry = async (docRef: any, retries = 3) => {
-      for (let i = 0; i < retries; i++) {
-        try {
-          const snap = await getDoc(docRef);
-          return snap;
-        } catch (err: any) {
-          if (err.code === "permission-denied" && i < retries - 1) {
-            await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
-            continue;
-          }
-          throw err;
-        }
-      }
-      return null;
-    };
-
-    const resultDoc = await fetchWithRetry(
-      doc(db, "results", studentId, "terms", termKey),
-    );
-    if (!resultDoc || !resultDoc.exists()) return null;
-    const data = resultDoc.data() as any;
-
-    if (data.published === false) return null;
-
-    let teacherName = "";
-    let position = "";
-    let totalStudents = 0;
-
-    if (data.teacherId) {
-      try {
-        const teacherDoc = await fetchWithRetry(
-          doc(db, "teachers", data.teacherId),
-        );
-        if (teacherDoc && teacherDoc.exists())
-          teacherName = (teacherDoc.data() as any).name;
-      } catch (teacherErr) {
-        console.warn("Could not fetch teacher details:", teacherErr);
-      }
-
-      // Use pre-calculated position if available
-      if (data.position) {
-        position = getOrdinal(data.position);
-        totalStudents = data.totalStudents || 0;
-      }
-    }
-
-    return {
-      termKey,
-      term,
-      year,
-      scores: data.scores || [],
-      remark: data.remark || "",
-      teacherName,
-      position,
-      totalStudents,
-      promotionStatus: data.promotionStatus || "",
-    };
-  };
-
-  useEffect(() => {
-    if (!selectedTerm || !selectedYear || !studentId) return;
-    // Wait for Firebase Auth to finish initializing before touching Firestore.
-    // If we call getDoc while auth.currentUser is still null, the security rules
-    // evaluate request.auth == null and throw permission-denied.
-    if (authLoading || !user) return;
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    fetchResult(selectedYear, selectedTerm)
-      .then((r) => {
-        if (!r) setError("No published results available for this term yet.");
-        else setResult(r);
-      })
-      .catch((err) =>
-        setError(getFirestoreError((err as { code?: string }).code ?? "")),
-      )
-      .finally(() => setLoading(false));
-  }, [selectedTerm, selectedYear, studentId, authLoading, user]);
-
-  const handleCompare = async () => {
+  const key = selectedYear && selectedTerm ? `${selectedYear}-${selectedTerm}` : "";
+  const { data: result, isLoading: loading, error: reportError } = useQuery<TermResult | null>({
+    queryKey: ["parent-report", user?.uid, studentId, key], enabled: Boolean(user && !authLoading && studentId && key), staleTime: 0,
+    queryFn: () => loadParentReport(studentId, key),
+  });
+  const compareKey = `${studentId}:${compareYear}-${compareTerm}`;
+  const comparison = useQuery<TermResult | null>({
+    queryKey: ["parent-comparison", user?.uid, studentId, compareYear, compareTerm],
+    enabled: Boolean(user && showCompare && compareYear && compareTerm && requestedComparison === compareKey), staleTime: 0,
+    queryFn: () => loadParentReport(studentId, `${compareYear}-${compareTerm}`),
+  });
+  const compareResult = requestedComparison === compareKey ? comparison.data : null;
+  const compareLoading = comparison.isFetching;
+  const childName = result?.studentName || "Student";
+  const className = result?.className || "";
+  const error = actionError || (reportError ? getFirestoreError((reportError as { code?: string }).code || "") : result === null ? "No published results available for this term yet." : null);
+  const handleCompare = () => {
     if (!compareYear || !compareTerm) return;
-    setCompareLoading(true);
-    const r = await fetchResult(compareYear, compareTerm).catch(() => null);
-    setCompareResult(r);
-    setCompareLoading(false);
+    if (requestedComparison === compareKey) void comparison.refetch();
+    else setRequestedComparison(compareKey);
   };
 
   const handleExport = async (format: ExportFormat) => {
     if (!result) return;
     setExporting(true);
-    const { exportResult } = await import("@/lib/exportResults");
-    await exportResult(
-      {
-        studentName: childName,
-        className,
-        term: result.term,
-        year: result.year,
-        teacherName: result.teacherName,
-        scores: result.scores,
-        remark: result.remark,
-        position: result.position,
-        ...settings,
-      },
-      format,
-    );
-    setExporting(false);
+    try {
+      const { exportResult } = await import("@/lib/exportResults");
+      await exportResult({ ...result, ...settings }, format);
+    } catch (error) { setError(error instanceof Error ? error.message : "Export failed."); }
+    finally { setExporting(false); }
   };
 
-  const avg = result
-    ? Math.round(
-        result.scores.reduce((s, r) => s + r.total, 0) /
-          (result.scores.length || 1),
-      )
-    : 0;
+  const avg = result?.average || 0;
   const overall = getOverallGrade(avg);
 
   return (
@@ -281,7 +168,7 @@ function ResultsContent() {
                   value={selectedYear}
                   onChange={(e) => {
                     setSelectedYear(e.target.value);
-                    setResult(null);
+                    setError(null);
                   }}
                   className="w-full bg-white border border-slate-200 rounded-2xl px-5 py-4 text-sm font-bold text-slate-900 focus:outline-none focus:ring-4 focus:ring-blue-500/5 focus:border-blue-500 transition-all appearance-none cursor-pointer shadow-sm"
                 >
@@ -304,7 +191,7 @@ function ResultsContent() {
                   value={selectedTerm}
                   onChange={(e) => {
                     setSelectedTerm(e.target.value);
-                    setResult(null);
+                    setError(null);
                   }}
                   className="w-full bg-white border border-slate-200 rounded-2xl px-5 py-4 text-sm font-bold text-slate-900 focus:outline-none focus:ring-4 focus:ring-blue-500/5 focus:border-blue-500 transition-all appearance-none cursor-pointer shadow-sm"
                 >

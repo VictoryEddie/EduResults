@@ -1,6 +1,6 @@
-import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 import { verifyAdminSession } from "@/lib/verifyAdminSession";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 
 export default async function ProtectedAdminLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
@@ -11,10 +11,11 @@ export default async function ProtectedAdminLayout({ children }: { children: Rea
   }
 
   const session = await verifyAdminSession(token);
-  
+
   if (!session) {
     redirect("/admin/login");
   }
 
-  return <>{children}</>;
+  return <ProtectedHistoryGuard role="admin" principal={session.adminEmail}>{children}</ProtectedHistoryGuard>;
 }
+import ProtectedHistoryGuard from "@/components/ProtectedHistoryGuard";

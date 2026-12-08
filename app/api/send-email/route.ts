@@ -1,22 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
-import { sendMail } from "@/lib/mailer";
 import { adminDb } from "@/lib/firebaseAdmin";
-import { checkRateLimit, rateLimitResponse, getIP } from "@/lib/rateLimit";
-import { verifySession } from "@/lib/verifySession";
+import { sendMail } from "@/lib/mailer";
+import { escapeHtml } from "@/lib/policies";
+import { checkRateLimit, getIP, rateLimitResponse } from "@/lib/rateLimit";
+import { requireTeacher } from "@/lib/verifySession";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await verifySession(req);
+    const session = await requireTeacher(req);
     if (!session) {
       return NextResponse.json({ error: "Unauthorised." }, { status: 401 });
     }
 
-    const { name, email } = await req.json();
-
-    if (!name || !email) {
-      return NextResponse.json({ error: "Name and email are required." }, { status: 400 });
-    }
-
+    const profile = await adminDb.collection("teachers").doc(session.uid).get();
+    const name = escapeHtml(profile.data()!.name);
+    const email = session.email!;
     const ip = getIP(req);
     if (!await checkRateLimit(`send-email:${ip}`, 5, 60 * 60 * 1000)) {
       const { error, status } = rateLimitResponse();
@@ -41,14 +39,14 @@ export async function POST(req: NextRequest) {
         <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 32px;">
           <h1 style="color: #1B2B4B; font-size: 24px;">Congratulations, ${name}!</h1>
           <p style="color: #555; font-size: 15px; line-height: 1.6;">
-            Your teacher account on <strong>${schoolName}</strong> has been successfully created.
+            Your teacher account on <strong>${escapeHtml(schoolName)}</strong> has been successfully created.
           </p>
           <p style="color: #555; font-size: 15px; line-height: 1.6;">
             Please verify your email address by clicking the verification link that will be sent to this inbox.
             Once verified, you can sign in and start managing your class results.
           </p>
           <p style="color: #555; font-size: 15px; line-height: 1.6;">Welcome aboard!</p>
-          <p style="color: #1B2B4B; font-weight: bold; font-size: 15px;">The ${schoolName} Team</p>
+          <p style="color: #1B2B4B; font-weight: bold; font-size: 15px;">The ${escapeHtml(schoolName)} Team</p>
         </div>
       `,
     });

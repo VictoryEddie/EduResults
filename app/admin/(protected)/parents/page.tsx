@@ -1,38 +1,38 @@
 "use client";
-import Navbar from "@/components/Navbar";
-import Modal from "@/components/Modal";
-import AnimatedButton from "@/components/AnimatedButton";
-import { SkeletonTable } from "@/components/Skeleton";
-import { useToast } from "@/components/Toast";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { usePageTitle } from "@/hooks/usePageTitle";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import DemoLockModal from "@/components/DemoLockModal";
+import Modal from "@/components/Modal";
+import Navbar from "@/components/Navbar";
+import { SkeletonTable } from "@/components/Skeleton";
+import { useToast } from "@/components/Toast";
 import { useDemoLock } from "@/hooks/useDemoLock";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Users,
+  Baby,
+  Mail,
   Search,
   Trash2,
-  Mail,
-  Baby,
   UserCircle2,
   UserPlus,
+  Users,
 } from "lucide-react";
+import { useState } from "react";
 
 interface Parent {
   id: string;
   name: string;
   email: string;
   childCount: number;
+  authCleanupPending?: boolean;
 }
 
 export default function AdminParentsPage() {
   usePageTitle("Manage Parents");
   const { showToast } = useToast();
-  const { isDemoUser, lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
-  
+  const { lockedActionTitle, guardDemoAction, closeDemoLock } = useDemoLock();
+
   const { data: parents = [], isLoading: loading, isError, refetch: fetchParents } = useQuery<Parent[]>({
     queryKey: ['admin-parents'],
     queryFn: async () => {
@@ -61,19 +61,29 @@ export default function AdminParentsPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/parents", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ parentId: deleteTarget.id }),
-    });
-    if (res.ok) {
-      showToast(`${deleteTarget.name}'s account has been removed.`, "success");
-      setDeleteTarget(null);
-      fetchParents();
-    } else {
-      showToast("Failed to remove parent. Please try again.", "error");
-    }
-    setSaving(false);
+    try {
+      const res = await fetch("/api/admin/parents", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parentId: deleteTarget.id }),
+      });
+      if (res.ok) {
+        const outcome = await res.json();
+        if (outcome.authCleanupPending) {
+          showToast("Access is removed. Authentication cleanup remains available in this list for retry.", "warning");
+          setDeleteTarget(null);
+          fetchParents();
+          return;
+        }
+        showToast(`${deleteTarget.name}'s account has been removed.`, "success");
+        setDeleteTarget(null);
+        fetchParents();
+      } else {
+        showToast("Failed to remove parent. Please try again.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const handleAddParent = async () => {
@@ -95,26 +105,30 @@ export default function AdminParentsPage() {
       return;
     }
     setSaving(true);
-    const res = await fetch("/api/admin/parents", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newParent),
-    });
-    if (res.ok) {
-      showToast("Parent account created successfully!", "success");
-      setAddModalOpen(false);
-      setNewParent({
-        firstName: "",
-        lastName: "",
-        email: "",
-        password: "",
+    try {
+      const res = await fetch("/api/admin/parents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newParent),
       });
-      fetchParents();
-    } else {
-      const data = await res.json();
-      showToast(data.error ?? "Failed to create parent account.", "error");
-    }
-    setSaving(false);
+      if (res.ok) {
+        const outcome = await res.json();
+        showToast(outcome.resumed ? "Parent account recovered. Its existing password is unchanged." : "Parent account created successfully!", "success");
+        setAddModalOpen(false);
+        setNewParent({
+          firstName: "",
+          lastName: "",
+          email: "",
+          password: "",
+        });
+        fetchParents();
+      } else {
+        const data = await res.json();
+        showToast(data.error ?? "Failed to create parent account.", "error");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "The request failed. Please retry.", "error"); }
+    finally { setSaving(false); }
+
   };
 
   const filtered = parents.filter((p) =>
@@ -204,7 +218,7 @@ export default function AdminParentsPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
-                    {filtered.map((parent, i) => (
+                    {filtered.map((parent) => (
                       <motion.tr
                         key={parent.id}
                         initial={{ opacity: 0 }}
@@ -223,6 +237,7 @@ export default function AdminParentsPage() {
                               <p className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
                                 <Mail className="w-3 h-3" /> {parent.email}
                               </p>
+                              {parent.authCleanupPending && <p className="text-[10px] font-bold text-amber-600">Authentication cleanup pending</p>}
                             </div>
                           </div>
                         </td>
@@ -235,7 +250,7 @@ export default function AdminParentsPage() {
                           <div className="flex justify-end transition-opacity">
                             <button
                               onClick={() => setDeleteTarget(parent)}
-                              title="Remove Account"
+                              title={parent.authCleanupPending ? "Retry Authentication Cleanup" : "Remove Account"}
                               className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                             >
                               <Trash2 className="w-5 h-5" />
@@ -267,22 +282,23 @@ export default function AdminParentsPage() {
       <Modal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        title="Remove Parent Account"
+        title={deleteTarget?.authCleanupPending ? "Retry Authentication Cleanup" : "Remove Parent Account"}
       >
         <div className="p-2">
           <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mb-6 mx-auto">
             <Trash2 className="w-8 h-8" />
           </div>
           <p className="text-slate-600 text-center mb-8 font-medium leading-relaxed">
-            Are you sure you want to remove{" "}
+            {deleteTarget?.authCleanupPending ? "Retry deleting the remaining Authentication identity for " : "Are you sure you want to remove "}
             <span className="font-black text-slate-900">
               {deleteTarget?.name}
             </span>
-            ? Their login account will be deleted, but{" "}
+            {deleteTarget?.authCleanupPending ? "? Database access is already removed." : "? Their login account will be deleted, but "}
+            {!deleteTarget?.authCleanupPending && <>
             <span className="text-indigo-600 font-bold text-[10px] uppercase tracking-wider">
               student records
             </span>{" "}
-            will remain intact.
+            will remain intact.</>}
           </p>
           <div className="flex gap-3">
             <button
@@ -290,7 +306,7 @@ export default function AdminParentsPage() {
               onClick={handleDelete}
               className="flex-1 bg-rose-600 text-white py-4 rounded-2xl font-black hover:bg-rose-700 transition-all shadow-lg shadow-rose-200"
             >
-              {saving ? "Processing..." : "Confirm Removal"}
+              {saving ? "Processing..." : deleteTarget?.authCleanupPending ? "Retry Cleanup" : "Confirm Removal"}
             </button>
             <button
               onClick={() => setDeleteTarget(null)}

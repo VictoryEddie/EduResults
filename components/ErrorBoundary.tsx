@@ -1,8 +1,7 @@
 "use client";
 
-import React from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import React from "react";
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;

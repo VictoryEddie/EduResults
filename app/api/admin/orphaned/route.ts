@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebaseAdmin";
 import { verifyAdminSession } from "@/lib/verifyAdminSession";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
   if (!(await verifyAdminSession(req))) {
