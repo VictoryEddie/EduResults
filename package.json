@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "preflight:phase2": "node scripts/phase2-assignment-preflight.cjs",
     "test": "node --test tests/*.test.cjs",
     "test:browser:logout": "node tests/logout-browser.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-eduresults \"node --test tests/firestore-rules.test.cjs\"",
