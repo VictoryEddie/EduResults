@@ -192,6 +192,22 @@ function analyzeFullSnapshot(snapshot) {
     classNames.set(normalized, entries);
   }
   for (const [normalized, entries] of classNames) if (entries.length > 1) add("NORMALIZED_CLASS_COLLISION", "class", normalized, entries, { pathKinds: ["teacher", "class"], normalized, entries: [...entries].sort() }, "Multiple legacy or target classes share one normalized name.");
+  for (const [normalized, entries] of classNames) if (entries.length > 1) {
+    const presentations = entries.map((entry) => {
+      const [kind, id] = entry.split(":");
+      return kind === "class" ? classesById.get(id)?.className : snapshot.teachers.find((row) => row.id === id)?.className;
+    }).filter((value) => typeof value === "string");
+    const caseFolded = new Set(presentations.map((value) => value.trim().replace(/\s+/g, " ").normalize("NFKC").toLowerCase()));
+    const exact = new Set(presentations.map((value) => value.trim().replace(/\s+/g, " ").normalize("NFKC")));
+    if (caseFolded.size === 1 && exact.size > 1) add("CASE_VARIANT_CLASS_COLLISION", "class", normalized, entries, { pathKinds: ["teacher", "class"], normalized, presentations: [...exact].sort() }, "Class names differ only by letter case.");
+  }
+  const classesByTeacher = new Map();
+  for (const classRecord of snapshot.classes.filter((row) => row.currentTeacherId)) {
+    const rows = classesByTeacher.get(classRecord.currentTeacherId) || [];
+    rows.push(classRecord.id);
+    classesByTeacher.set(classRecord.currentTeacherId, rows);
+  }
+  for (const [teacherId, classIds] of classesByTeacher) if (classIds.length > 1) add("DUPLICATE_CLASS_TEACHERS", "teacher", teacherId, [teacherId], { pathKinds: ["class", "teacher"], classIds: [...classIds].sort() }, "Teacher is referenced by multiple class records.");
 
   if (typeof snapshot.configuration.timezone !== "string" || !snapshot.configuration.timezone.trim()) {
     add("TIMEZONE_MISSING", "configuration", "school-timezone", [], { pathKinds: ["configuration"] }, "School timezone is missing.");

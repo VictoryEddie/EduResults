@@ -51,5 +51,17 @@ The complete report covers assignment reservations, account/Auth state, removed 
 ## WP2.2 exit evidence
 
 - `node --test tests/phase2-assignment-preflight.test.cjs`
+- `node --test tests/phase2-readiness-fixtures.test.cjs` covers every frozen blocking issue with synthetic data.
+- `npm run test:phase2:emulator` runs the database-backed snapshot, fenced repair, reconciliation and restore-validation journey against `demo-eduresults` only.
 - A synthetic CLI dry run produces a sanitized report and plan, applies only to a demo snapshot behind the fence, and reconciles cleanly.
 - The full analyzer and read-only adapter are implemented, but no production read has been run. Production conflict counts therefore remain an explicit open gate before WP2.2 can be declared operationally complete; no production migration has started.
+
+### 2026-12-13 dry-run record
+
+- Synthetic fixture matrix: PASS, 38 tests, including one regression for each frozen blocking issue plus duplicate-notification precedence.
+- Firestore emulator journey: PASS. One missing legacy reservation was planned and applied behind the matching maintenance fence; the re-read report had zero blocking issues.
+- Unrelated-state check: the complete before/after snapshot was identical after removing only the approved reservation delta.
+- Failure injection: mismatched maintenance run ID, stale teacher evidence, and a newly introduced class-name collision were rejected before mutation by a fresh live readiness fingerprint plus transaction-time target checks.
+- Normalization repair: case/spacing-variant legacy reservation evidence reconciled through the same NFKC and whitespace rules as preflight.
+- Restore validation: the repaired reservation was deleted, restored from the synthetic backup representation and produced the identical readiness fingerprint.
+- External effects: no SMTP/email worker, production Firebase project, deployment or push was used.

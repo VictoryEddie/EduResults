@@ -15,6 +15,7 @@
     "test": "node --test tests/*.test.cjs",
     "test:browser:logout": "node tests/logout-browser.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-eduresults \"node --test tests/firestore-rules.test.cjs\"",
+    "test:phase2:emulator": "firebase emulators:exec --only firestore --project demo-eduresults \"node --test tests/phase2-emulator-dry-run.test.cjs\"",
     "typecheck": "tsc --noEmit --incremental false"
   },
   "dependencies": {
