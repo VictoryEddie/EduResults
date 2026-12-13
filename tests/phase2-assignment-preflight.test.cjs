@@ -160,6 +160,14 @@ test("report fingerprints ignore generation time but change with evidence", () =
   assert.notEqual(first.fingerprint, changed.fingerprint);
 });
 
+test("issue fingerprints remain unique for different entities with the same defect", () => {
+  const input = fullSnapshot();
+  input.teachers[0].students.push({ id: "student-empty-1", name: "", parentEmail: "one@example.com" }, { id: "student-empty-2", name: "", parentEmail: "two@example.com" });
+  const issues = analyzeSnapshot(input).issues.filter((row) => row.code === "INVALID_STUDENT_NAME");
+  assert.equal(issues.length, 2);
+  assert.equal(new Set(issues.map((row) => row.fingerprint)).size, 2);
+});
+
 test("CLI creates report, plan and reconciled demo output without overwriting evidence", (context) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "eduresults-phase2-"));
   context.after(() => fs.rmSync(directory, { recursive: true, force: true }));

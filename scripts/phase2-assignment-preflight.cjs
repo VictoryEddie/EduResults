@@ -43,7 +43,7 @@ function issue(code, entityType, rawId, relatedIds, evidence, explanation, propo
   const observed = stable(evidence);
   const evidenceHash = digest(JSON.stringify(observed));
   return {
-    fingerprint: digest(JSON.stringify({ code, observed })),
+    fingerprint: digest(JSON.stringify(stable({ code, entityType, rawId, relatedIds, observed }))),
     code,
     severity: ["CASE_VARIANT_SAME_ASSIGNMENT", "EXPECTED_ARCHIVED_RESULT", "LEGACY_RESULT_AUTHOR_UNKNOWN", "LEGACY_SUBJECT_METADATA_UNKNOWN"].includes(code) ? "warning" : "blocking",
     entityType,

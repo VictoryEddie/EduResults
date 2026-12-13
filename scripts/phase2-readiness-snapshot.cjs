@@ -39,7 +39,7 @@ async function collectSnapshot({ db, auth, projectId, source, runId = crypto.ran
     ]);
     return {
       id: doc.id, className: data.className, assignedClassId: data.assignedClassId, assignmentVersion: data.assignmentVersion, accountStatus: data.accountStatus, isDemo: data.isDemo === true, auth: authState,
-      students: students.map((row) => ({ id: row.id, name: row.data().name, parentEmail: row.data().parentEmail })),
+      students: students.map((row) => ({ id: row.id, name: row.data().name || [row.data().firstName, row.data().lastName].filter(Boolean).join(" "), parentEmail: row.data().parentEmail })),
       subjects: subjects.map((row) => ({ termKey: row.id, list: row.data().list })),
     };
   }));
@@ -56,7 +56,7 @@ async function collectSnapshot({ db, auth, projectId, source, runId = crypto.ran
     const segments = doc.ref.path.split("/");
     if (segments.length !== 4 || segments[2] !== "students" || !["teachers", "classes"].includes(segments[0])) throw new Error(`Unexpected students collection path: ${doc.ref.path}`);
     if (segments[0] !== "classes") return [];
-    return [{ id: doc.id, classId: segments[1], name: doc.data().name, parentEmail: doc.data().parentEmail }];
+    return [{ id: doc.id, classId: segments[1], name: doc.data().name || [doc.data().firstName, doc.data().lastName].filter(Boolean).join(" "), parentEmail: doc.data().parentEmail }];
   });
   const classSubjects = [];
   const orphanedSubjects = allSubjectDocs.flatMap((doc) => {

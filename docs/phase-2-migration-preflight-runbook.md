@@ -65,3 +65,18 @@ The complete report covers assignment reservations, account/Auth state, removed 
 - Normalization repair: case/spacing-variant legacy reservation evidence reconciled through the same NFKC and whitespace rules as preflight.
 - Restore validation: the repaired reservation was deleted, restored from the synthetic backup representation and produced the identical readiness fingerprint.
 - External effects: no SMTP/email worker, production Firebase project, deployment or push was used.
+
+### 2026-12-13 production read-only preflight
+
+- Verified project: `eduportal-70f70`; source: `production-read-only`.
+- Command shape: `node scripts/phase2-readiness-snapshot.cjs --project eduportal-70f70 --source production-read-only --output <protected-temp-path> --confirm READ_ONLY:eduportal-70f70`, followed by the offline analyzer. The raw snapshot was stored outside the repository and was not committed.
+- Run ID: `99703e7d-26bf-4cc3-962c-b71fb6182209`.
+- Sanitized report fingerprint: `6ce9304f6b5f70cba912e6e9ae3b156ba4b6886ab02d22f2f24c8f6c689ee0c3`.
+- Inventory: 4 teachers, 4 projected classes, 39 students, 41 subject records, 418 result terms, 0 reservations, 0 notification jobs and 0 archived result/student records.
+- Readiness: 0 ready assignments, 4 blocked assignments, 10 unique blocking issues, 0 warnings; no issue rows were truncated.
+- Blocking classifications: 4 `MISSING_RESERVATION` (safe proposal recorded but not applied), 4 `MISSING_ACCOUNT_STATUS`, 1 `INVALID_TERM_KEY`, and 1 `TIMEZONE_MISSING`.
+- Unresolved work: configure timezone; review and correct the invalid legacy term key; establish verified account statuses; and defer production reservation repair until an authorized later package with backup/maintenance controls.
+- Limitations: the report records current observed state only. It does not authorize or prove backup, restore, migration, repair, deployment, email delivery or ongoing absence of concurrent changes.
+- Production effects: read operations only. No backup, repair, migration, deployment, email or push was performed.
+- Verification: focused preflight and fixture tests passed 60/60; the complete suite passed 125/127 with 2 intentional skips; type checking passed; lint completed with 0 errors and 8 existing `no-img-element` warnings; `git diff --check` passed.
+- Independent review: `/root/wp22_production_gate_review` reviewed the complete analyzer, sanitized production report, production isolation and repair guards read-only on 2026-12-13. Result: PASS with no blocking findings. The reviewer noted that external Firebase audit history cannot be independently reconstructed and the report remains a point-in-time observation.
