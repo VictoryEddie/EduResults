@@ -4,13 +4,21 @@ Status: WP2.2 tooling and procedure only. Production migration, production repai
 
 ## Safety boundary
 
-`scripts/phase2-assignment-preflight.cjs` is an offline, reservation-focused component of the eventual migration readiness report. It reads a bounded JSON snapshot and does not initialize a Firebase client. Its report is explicitly marked `reportKind: "legacy-assignment-reservation-preflight"` and `scopeComplete: false`; it must not be treated as the full readiness gate defined in the frozen specification. It hashes record identifiers and excludes names, emails, student data, scores, remarks, credentials, and tokens.
+`scripts/phase2-assignment-preflight.cjs` is the offline migration readiness analyzer. Complete snapshots produce `reportKind: "class-assignment-readiness"` and `scopeComplete: true`; older reservation-only fixtures remain explicitly marked incomplete. Reports hash record identifiers and exclude names, emails, scores, remarks, credentials, and tokens.
+
+`scripts/phase2-readiness-snapshot.cjs` is the separate read-only Firebase adapter. It uses paginated reads, requires an explicit project/source/output, and requires `--confirm READ_ONLY:<project>` before a production read. It has no write or repair code. Raw snapshots contain protected source data, are created with restricted permissions and must remain outside version control.
 
 Report generation is read-only for every source. Repair apply is restricted in code to `synthetic` or `emulator` input whose project ID is exactly `demo-eduresults`. It additionally requires a matching control record with `maintenanceLock: true`, `phase: "maintenance"`, and the readiness `runId`. The only apply-capable repairs before WP2.3 are creation or canonical-key normalization of an unambiguous legacy class reservation. Output files use create-only semantics and cannot overwrite an existing file.
 
 ## Snapshot contract and dry run
 
-The input JSON contains `metadata`, the migration `control`, `teachers`, and `reservations`. A separate read-only export adapter may later produce this shape for staging or production; it must keep raw production identifiers and personal data out of the checked-in workspace. The offline command is:
+The adapter command is:
+
+```powershell
+node scripts/phase2-readiness-snapshot.cjs --project <project> --source <emulator|staging|production-read-only> --output <snapshot.json> [--confirm READ_ONLY:<project>]
+```
+
+The offline analyzer command is:
 
 ```powershell
 node scripts/phase2-assignment-preflight.cjs --input <snapshot.json> --report <report.json> --plan <plan.json>
@@ -18,7 +26,7 @@ node scripts/phase2-assignment-preflight.cjs --input <snapshot.json> --report <r
 
 For a disposable emulator/demo snapshot only, add `--apply-output <repaired.json>`. Re-run preflight on that output and require zero unexpected blocking issues. Delete raw snapshots and generated reports after their review evidence has been reduced to aggregate counts and fingerprints.
 
-The report detects missing class names/reservations, case-variant reservation keys, normalized-name collisions, owner or stored-class conflicts, multiple reservations per teacher, and orphan reservations. Blocking issues are never guessed or silently merged. Its `reservationReadyAssignments` count means only that these reservation checks passed; it does not assert complete migration readiness for rosters, subjects, results, notifications, Auth, or configuration.
+The complete report covers assignment reservations, account/Auth state, removed and cleanup-pending teachers, timezone configuration, rosters, subjects, results and notification ownership/delivery uncertainty. Blocking issues are never guessed or silently merged.
 
 ## Backup and restore validation procedure (WP2.5 execution)
 
@@ -44,4 +52,4 @@ The report detects missing class names/reservations, case-variant reservation ke
 
 - `node --test tests/phase2-assignment-preflight.test.cjs`
 - A synthetic CLI dry run produces a sanitized report and plan, applies only to a demo snapshot behind the fence, and reconciles cleanly.
-- The full readiness analyzer and a production read-only adapter/run are intentionally not represented as complete by this package. Production conflict counts and non-reservation readiness checks remain explicit open gates before WP2.2 can be declared operationally complete; no production migration has started.
+- The full analyzer and read-only adapter are implemented, but no production read has been run. Production conflict counts therefore remain an explicit open gate before WP2.2 can be declared operationally complete; no production migration has started.
